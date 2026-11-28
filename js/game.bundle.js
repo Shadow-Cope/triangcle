@@ -753,9 +753,33 @@ function buildGuiElement(node, parentW, parentH) {
   el.dataset.name = node.name || "";
   el.dataset.gid = node.id;
   const size = styleGuiElement(el, node, parentW, parentH);
-  const pad = guiModifier(node, "UIPadding");
   let host = el, childW = size.width, childH = size.height;
-  if (pad) {
+  if (node.class === "ScrollingFrame") {
+    el.style.overflow = "hidden";
+    const p = node.props;
+    const scroller = document.createElement("div");
+    scroller.className = "ggScroll";
+    const dir = p.ScrollingDirection || "Y";
+    scroller.style.overflowY = dir === "X" ? "hidden" : "auto";
+    scroller.style.overflowX = dir === "Y" ? "hidden" : "auto";
+    const canvas = document.createElement("div");
+    canvas.className = "ggScrollCanvas";
+    const cw = Math.max(size.width, Math.max(1, guiPx(p.CanvasSize || [0,0,0,0], size.width)));
+    const ch = Math.max(size.height, Math.max(1, guiPx((p.CanvasSize || [0,0,0,0]).slice(2), size.height)));
+    canvas.style.width = cw + "px";
+    canvas.style.height = ch + "px";
+    scroller.appendChild(canvas);
+    el.appendChild(scroller);
+    el.style.setProperty("--sb", Math.max(0, guiNum(p.ScrollBarThickness, 8)) + "px");
+    el.style.setProperty("--sbc", p.ScrollBarImageColor3 || "#8a8a8a");
+    scroller.scrollLeft = Math.max(0, guiPx(p.CanvasPosition || [0,0,0,0], size.width));
+    scroller.scrollTop = Math.max(0, guiPx((p.CanvasPosition || [0,0,0,0]).slice(2), size.height));
+    host = canvas;
+    childW = cw;
+    childH = ch;
+  }
+  const pad = guiModifier(node, "UIPadding");
+  if (pad && node.class !== "ScrollingFrame") {
     const pt = Math.max(0, guiNum(pad.props.PaddingTop)), pb = Math.max(0, guiNum(pad.props.PaddingBottom));
     const pl = Math.max(0, guiNum(pad.props.PaddingLeft)), pr = Math.max(0, guiNum(pad.props.PaddingRight));
     if (node.class === "TextLabel" || node.class === "TextButton") el.style.padding = pt + "px " + pr + "px " + pb + "px " + pl + "px";
@@ -869,15 +893,17 @@ function setRuntimeProp(map, target, prop, raw) {
     case "Text": p.Text = text; break;
     case "Visible": p.Visible = !/^(false|0|no|off)$/i.test(text); break;
     case "Position":
-    case "Size": { const udim = parseUdimText(text); if (udim) p[prop] = udim; break; }
+    case "Size":
+    case "CanvasSize":
+    case "CanvasPosition": { const udim = parseUdimText(text); if (udim) p[prop] = udim; break; }
     case "Rotation": case "TextSize": case "TextTransparency": case "BackgroundTransparency":
-    case "ImageTransparency": case "ZIndex": case "BorderSizePixel":
+    case "ImageTransparency": case "ZIndex": case "BorderSizePixel": case "ScrollBarThickness":
       p[prop] = guiNum(text); break;
-    case "TextColor3": case "BackgroundColor3": case "ImageColor3":
+    case "TextColor3": case "BackgroundColor3": case "ImageColor3": case "ScrollBarImageColor3":
       p[prop] = text.charAt(0) === "#" ? text : "#" + text; break;
     default: p[prop] = text;
   }
-  if (node.class === "ScreenGui" || prop === "Size") buildRuntimeGui({ map });
+  if (node.class === "ScreenGui" || prop === "Size" || prop === "CanvasSize" || prop === "CanvasPosition" || prop === "ScrollBarThickness" || prop === "ScrollingDirection") buildRuntimeGui({ map });
   else paintRuntimeNode(node);
   return true;
 }
@@ -1232,6 +1258,8 @@ const VAR_WATCHERS = [];
 const VAR_CHANGE_HANDLERS = [];
 const DEATH_HANDLERS = [];
 const RESPAWN_HANDLERS = [];
+const PROMPT_HANDLERS = [];
+const PROMPT = { list: [], active: null, hold: 0, holding: false, timer: 0, el: null };
 
 function scriptVar(map, name) {
   return map && map.vars && Object.prototype.hasOwnProperty.call(map.vars, name) ? map.vars[name] : "";
@@ -1251,6 +1279,91 @@ function fireVarChange(map, name) {
     h.timer = setTimeout(() => { h.timer = 0; h.fire(); }, 0);
   }
 }
+
+/* ---- proximity prompts ---- */
+function promptUI() {
+  if (PROMPT.el && PROMPT.el.isConnected) return PROMPT.el;
+  const el = document.createElement("div");
+  el.id = "proxPrompt";
+  el.hidden = true;
+  el.innerHTML = '<span class="ppKey">E</span><span class="ppText"><b class="ppObj"></b><span class="ppAct"></span></span><span class="ppBar"><i class="ppFill"></i></span>';
+  document.body.appendChild(el);
+  PROMPT.el = el;
+  return el;
+}
+function hidePrompt() {
+  if (PROMPT.el) PROMPT.el.hidden = true;
+  PROMPT.active = null;
+  PROMPT.hold = 0;
+  PROMPT.holding = false;
+}
+function paintPrompt() {
+  const el = promptUI(), pr = PROMPT.active;
+  if (!pr) { el.hidden = true; return; }
+  el.hidden = false;
+  el.querySelector(".ppKey").textContent = String(pr.keyboardKey || "E").toUpperCase();
+  el.querySelector(".ppObj").textContent = pr.objectText || pr.part || "";
+  el.querySelector(".ppAct").textContent = pr.actionText || "Use";
+  const dur = Math.max(0, guiNum(pr.holdDuration));
+  const bar = el.querySelector(".ppBar");
+  bar.hidden = dur <= 0;
+  el.querySelector(".ppFill").style.width = (dur > 0 ? Math.min(100, (PROMPT.hold / dur) * 100) : 0) + "%";
+}
+function updateProximity() {
+  if (!PROMPT.list.length) { hidePrompt(); return; }
+  let best = null, bestD = Infinity;
+  for (const pr of PROMPT.list) {
+    if (!pr || pr.enabled === false) continue;
+    const mesh = PART_MESHES.get(pr.part);
+    if (!mesh || mesh.visible === false) continue;
+    const info = PART_INFO.get(pr.part);
+    const radius = info ? Math.max(info.size[0], info.size[1], info.size[2]) / 2 : 0;
+    const dx = mesh.position.x - player.pos.x, dy = mesh.position.y - player.pos.y, dz = mesh.position.z - player.pos.z;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) - radius;
+    const max = Math.max(1, guiNum(pr.maxActivationDistance, 10));
+    if (d <= max && d < bestD) { bestD = d; best = pr; }
+  }
+  if (best !== PROMPT.active) { PROMPT.active = best; PROMPT.hold = 0; PROMPT.holding = false; }
+  if (PROMPT.active && PROMPT.holding) {
+    const dur = Math.max(0, guiNum(PROMPT.active.holdDuration));
+    PROMPT.hold += 0.1;
+    if (dur <= 0 || PROMPT.hold >= dur) {
+      const pr = PROMPT.active;
+      PROMPT.holding = false; PROMPT.hold = 0;
+      firePrompt(pr);
+    }
+  }
+  paintPrompt();
+}
+function firePrompt(pr) {
+  if (!pr) return;
+  for (const h of PROMPT_HANDLERS) {
+    if (String(h.part || "").toLowerCase() === String(pr.part || "").toLowerCase()) h.fire();
+  }
+}
+function setupPrompts(map) {
+  PROMPT.list = (map && Array.isArray(map.prompts)) ? map.prompts : [];
+  PROMPT.active = null; PROMPT.hold = 0; PROMPT.holding = false;
+  if (PROMPT.timer) clearInterval(PROMPT.timer);
+  PROMPT.timer = 0;
+  if (!PROMPT.list.length) { hidePrompt(); return; }
+  PROMPT.timer = setInterval(updateProximity, 100);
+  updateProximity();
+}
+window.addEventListener("keydown", e => {
+  if (!PROMPT.active || inputTyping()) return;
+  const key = String(PROMPT.active.keyboardKey || "E").toLowerCase();
+  if (e.key.toLowerCase() !== key || e.repeat) return;
+  e.preventDefault();
+  const dur = Math.max(0, guiNum(PROMPT.active.holdDuration));
+  PROMPT.holding = true;
+  if (dur <= 0) { const pr = PROMPT.active; PROMPT.holding = false; PROMPT.hold = 0; firePrompt(pr); paintPrompt(); }
+});
+window.addEventListener("keyup", e => {
+  if (!PROMPT.active) return;
+  if (e.key.toLowerCase() === String(PROMPT.active.keyboardKey || "E").toLowerCase()) { PROMPT.holding = false; PROMPT.hold = 0; paintPrompt(); }
+});
+window.addEventListener("blur", () => { PROMPT.holding = false; PROMPT.hold = 0; });
 
 function scriptElements(target) {
   const wanted = String(target || "").toLowerCase();
@@ -1275,6 +1388,12 @@ function bindScriptEvents(map) {
     for (const el of scriptElements(handler.target)) {
       el.style.pointerEvents = "auto";
       el.addEventListener("mouseenter", () => handler.fire());
+    }
+  }
+  for (const handler of map.__scrolls || []) {
+    for (const el of scriptElements(handler.target)) {
+      const scroller = el.querySelector(".ggScroll") || el;
+      scroller.addEventListener("scroll", () => handler.fire(), { passive: true });
     }
   }
 }
@@ -1473,6 +1592,11 @@ async function runScriptStack(blocks, map, ctl) {
       setRuntimeProp(map, block.args.target, "BackgroundTransparency", String(guiNum(block.args.n)));
     } else if (block.type === "setGuiTextTransparency") {
       setRuntimeProp(map, block.args.target, "TextTransparency", String(guiNum(block.args.n)));
+    } else if (block.type === "scrollTo") {
+      const node = findRuntimeNode(map, block.args.target);
+      const el = node && guiLayerEl ? guiLayerEl.querySelector('[data-gid="' + node.id + '"]') : null;
+      const scroller = el && (el.querySelector(".ggScroll") || el);
+      if (scroller) { scroller.scrollLeft = Math.max(0, guiNum(block.args.x)); scroller.scrollTop = Math.max(0, guiNum(block.args.y)); }
     } else if (block.type === "partColor") {
       setPartColour(block.args.part, block.args.color);
     } else if (block.type === "partTrans") {
@@ -1495,8 +1619,30 @@ async function runScriptStack(blocks, map, ctl) {
       rotateRuntimePart(block.args.part, block.args.x, block.args.y, block.args.z);
     } else if (block.type === "destroyPart") {
       destroyRuntimePart(block.args.part);
+    } else if (block.type === "setPromptProp") {
+      const pr = (map.prompts || []).find(x => String(x.part || "").toLowerCase() === String(block.args.part || "").toLowerCase());
+      if (pr) {
+        const prop = block.args.promptProp;
+        const raw = String(block.args.value == null ? "" : block.args.value);
+        if (prop === "Enabled") pr.enabled = !/^(false|0|no|off|)$/i.test(raw);
+        else if (prop === "ActionText") pr.actionText = raw;
+        else if (prop === "ObjectText") pr.objectText = raw;
+        else if (prop === "HoldDuration") pr.holdDuration = Math.max(0, Math.min(30, guiNum(raw)));
+        else if (prop === "MaxActivationDistance") pr.maxActivationDistance = Math.max(1, Math.min(500, guiNum(raw)));
+        else if (prop === "KeyboardKey") pr.keyboardKey = raw || "E";
+        else pr[prop] = raw;
+        if (pr === PROMPT.active) paintPrompt();
+        updateProximity();
+      }
     } else if (block.type === "setPartMaterial") {
       setRuntimePartMaterial(block.args.part, block.args.material);
+    } else if (block.type === "setPartProp") {
+      const part = block.args.part, prop = block.args.partProp, val = block.args.value;
+      if (prop === "Color") setPartColour(part, val);
+      else if (prop === "Transparency") setPartTransparency(part, val);
+      else if (prop === "Anchored") setPartAnchored(part, !/^(false|0|no|off|)$/i.test(String(val || "")));
+      else if (prop === "CanCollide") setPartCollide(part, !/^(false|0|no|off|)$/i.test(String(val || "")));
+      else if (prop === "Material") setRuntimePartMaterial(part, val);
     } else if (block.type === "rotatePartTo") {
       setPartRotation(block.args.part, block.args.x, block.args.y, block.args.z);
     } else if (block.type === "clonePart") {
@@ -1570,6 +1716,7 @@ function runScripts(map) {
   map.__scriptsStarted = true;
   map.__clicks = [];
   map.__hovers = [];
+  map.__scrolls = [];
   HOVER_HANDLERS.length = 0;
   TOUCH_HANDLERS.length = 0;
   KEY_HANDLERS.length = 0;
@@ -1577,6 +1724,7 @@ function runScripts(map) {
   VAR_CHANGE_HANDLERS.length = 0;
   DEATH_HANDLERS.length = 0;
   RESPAWN_HANDLERS.length = 0;
+  PROMPT_HANDLERS.length = 0;
   if (!map.vars || typeof map.vars !== "object" || Array.isArray(map.vars)) map.vars = {};
   const scripts = [];
   (function walk(list) {
@@ -1606,6 +1754,14 @@ function runScripts(map) {
     }
     if (hat === "onHover") {
       map.__hovers.push({ target: blocks[0].args && blocks[0].args.target, fire });
+      continue;
+    }
+    if (hat === "onScroll") {
+      map.__scrolls.push({ target: blocks[0].args && blocks[0].args.target, fire });
+      continue;
+    }
+    if (hat === "onPrompt") {
+      PROMPT_HANDLERS.push({ part: blocks[0].args && blocks[0].args.part, fire });
       continue;
     }
     if (hat === "onKey") {
@@ -1666,6 +1822,7 @@ function buildWorld(g) {
   else buildMapWorld(g.map);
   buildRuntimeGui(g);
   const guiMap = (g && g.map) || {};
+  setupPrompts(guiMap);
   setTimeout(() => runScripts(guiMap), 80);
   player.pos.copy(SPAWN); player.prev.copy(SPAWN); player.health = player.maxHealth || 100; paintVitals(); hideVitals();
 }

@@ -64,11 +64,13 @@ const StudioUI = (function () {
       <b>Shift</b> sprint, drag to look around, wheel to zoom, <b>R</b> go back to the spawn point. You can also use the
       <b>Play</b> button in the Home ribbon or <b>Test &gt; Play game</b>.</div>
       <div class="rsAbout" style="margin-top:12px"><b>UI editing:</b> select <b>StarterGUI</b> in the Explorer and press the
-      <b>+</b> on its row to insert a ScreenGui. Inside a ScreenGui, Frame or Folder, <b>+</b> inserts Frame, TextLabel,
-      TextButton, ImageLabel, ImageButton and Folder. Any visual object can also take <b>UICorner</b>, <b>UIStroke</b>,
+      <b>+</b> on its row to insert a ScreenGui. Inside a ScreenGui, Frame, ScrollingFrame or Folder, <b>+</b> inserts Frame,
+      <b>ScrollingFrame</b>, TextLabel, TextButton, ImageLabel, ImageButton and Folder. Any visual object can also take <b>UICorner</b>, <b>UIStroke</b>,
       <b>UIGradient</b>, <b>UIPadding</b>, <b>UIListLayout</b>, <b>UIGridLayout</b>, <b>UIAspectRatioConstraint</b> and
       <b>UIScale</b> from its <b>+</b> menu. Drag an object to move it, drag the white handles to resize it, and edit
-      Position/Size as <b>Scale X, Offset X, Scale Y, Offset Y</b> in Properties. Right-click an object for
+      Position/Size as <b>Scale X, Offset X, Scale Y, Offset Y</b> in Properties. <b>ScrollingFrame</b> has
+      <b>CanvasSize</b>, <b>CanvasPosition</b>, <b>ScrollBarThickness</b> and <b>ScrollingDirection</b>; give it a tall
+      CanvasSize and put children inside it to scroll. Right-click an object for
       <b>Copy</b>, <b>Cut</b>, <b>Paste Into</b>, <b>Duplicate</b> (<b>Ctrl+D</b>), <b>Rename</b> (<b>F2</b>) and <b>Delete</b>.</div>
       <div class="rsAbout" style="margin-top:12px"><b>Block scripts:</b> insert a <b>Script</b> (server) or <b>LocalScript</b>
       (client) from Workspace, ReplicatedStorage or StarterGUI - or hover a part and press its <b>+</b> to attach a
@@ -77,7 +79,8 @@ const StudioUI = (function () {
       nest into <b>repeat</b>/<b>if</b> bodies, or drop on the canvas to add at the end. Drop a block on <b>Delete</b>
       (bottom of the palette) to remove it. Hats: <b>when game starts</b>, <b>when an object is clicked</b>,
       <b>when an object is hovered</b>, <b>when the player touches a part</b>, <b>when this part is touched</b>
-      (scripts on a part), <b>when a variable changes</b>, <b>when the player dies</b>, <b>when the player respawns</b>
+      (scripts on a part), <b>when a variable changes</b>, <b>when a UI object is scrolled</b>,
+      <b>when a proximity prompt is triggered</b>, <b>when the player dies</b>, <b>when the player respawns</b>
       or <b>every N seconds</b>. <b>Make a Variable</b> in the palette for score/health; variables are shared by every
       script. Variable blocks cover set/change, copy one variable into another, add/subtract, multiply, divide,
       percentages, min/max, rounding up/down, absolute values, toggles, random numbers and <b>if a variable is between</b>.
@@ -85,9 +88,15 @@ const StudioUI = (function () {
       <b>spawn / clone</b> parts (the new part's name is stored in a variable so another block can move or destroy it),
       teleport the player, change walk speed / jump power / gravity from plain numbers or variables, toggle
       <b>CanCollide</b>, <b>anchor</b> parts (unanchored parts fall), <b>tween</b> a part to a position over time,
-      and set <b>health</b> (max health, set, damage, heal, kill, respawn) - <b>when this part is touched &rarr;
-      kill player</b> makes a killbrick. UI blocks set text, size, position, colours, text size, rotation and
-      transparency, flash a label, show/hide from a variable, or tween a UI element to a new screen position.
+      set any single part property (<b>colour, transparency, anchored, collide, material</b>), and set <b>health</b>
+      (max health, set, damage, heal, kill, respawn) - <b>when this part is touched &rarr; kill player</b> makes a
+      killbrick. UI blocks set text, size, position, colours, text size, rotation and transparency, flash a label,
+      show/hide from a variable, <b>scroll a ScrollingFrame</b>, or tween a UI element to a new screen position.
+      <b>Proximity prompts:</b> press <b>+</b> on a part and insert a <b>ProximityPrompt</b>; edit its
+      <b>ActionText</b>, <b>ObjectText</b>, <b>HoldDuration</b>, <b>MaxActivationDistance</b>, <b>Enabled</b> and
+      <b>Key</b> in Properties. In play, walk near the part to see the prompt and press its key; use
+      <b>when prompt on &lt;part&gt; is triggered</b> to connect it to a script, and
+      <b>set prompt on &lt;part&gt; ...</b> to change it at runtime.
       <b>Folders and Models</b> in Workspace group parts: press <b>+</b> on Workspace or a folder to add them, drag parts
       or folders onto a folder/model to move them in, and drag them back onto Workspace to take them out. Ctrl-click
       parts (or Shift-click for a range) to select several at once; the gizmo moves, rotates or scales them together.

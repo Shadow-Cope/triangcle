@@ -427,6 +427,12 @@ body.treeDragging { cursor: grabbing; }
 .stGuiHandle-s  { left: calc(50% - 4px); bottom: -4px; cursor: ns-resize; }
 .stGuiHandle-sw { left: -4px; bottom: -4px; cursor: nesw-resize; }
 .stGuiHandle-w  { left: -4px; top: calc(50% - 4px); cursor: ew-resize; }
+.stGui-ScrollingFrame { display: block; }
+.stGuiScroll { position: absolute; inset: 0; }
+.stGuiScrollCanvas { position: relative; }
+.stGuiScroll::-webkit-scrollbar { width: var(--sb, 8px); height: var(--sb, 8px); }
+.stGuiScroll::-webkit-scrollbar-track { background: rgba(0,0,0,.25); }
+.stGuiScroll::-webkit-scrollbar-thumb { background: var(--sbc, rgba(255,255,255,.32)); border-radius: 6px; }
 body.stGuiDragging { user-select: none; }
 
 .rsVec4 label { gap: 1px; font-size: 8.5px; }

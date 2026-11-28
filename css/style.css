@@ -1159,5 +1159,20 @@ body.playtest #c { position: fixed; inset: 0; }
 .gg-TextLabel, .gg-TextButton { align-items: center; justify-content: center; }
 .gg-ImageLabel, .gg-ImageButton { background-position: center; background-repeat: no-repeat; }
 .gg-ImageLabel > img, .gg-ImageButton > img { border: 0; }
+.gg-ScrollingFrame { display: block; overflow: hidden; }
+.ggScroll { position: absolute; inset: 0; }
+.ggScrollCanvas { position: relative; }
+.ggScroll::-webkit-scrollbar { width: var(--sb, 8px); height: var(--sb, 8px); }
+.ggScroll::-webkit-scrollbar-track { background: rgba(0,0,0,.25); }
+.ggScroll::-webkit-scrollbar-thumb { background: var(--sbc, rgba(255,255,255,.32)); border-radius: 6px; }
+#proxPrompt { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 10px; padding: 9px 14px 9px 10px; border-radius: 10px; background: rgba(18,15,9,.9); border: 1px solid #3a3322; color: #fff; font: 14px system-ui, sans-serif; pointer-events: none; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+#proxPrompt[hidden] { display: none; }
+#proxPrompt .ppKey { display: flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 6px; background: #ffbf2f; color: #1a1203; font-weight: 800; font-size: 15px; }
+#proxPrompt .ppText { display: flex; flex-direction: column; line-height: 1.25; }
+#proxPrompt .ppObj { font-size: 14px; font-weight: 700; }
+#proxPrompt .ppAct { font-size: 12px; color: #c9bda6; }
+#proxPrompt .ppBar { position: absolute; left: 10px; right: 10px; bottom: 4px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.16); overflow: hidden; }
+#proxPrompt .ppBar[hidden] { display: none; }
+#proxPrompt .ppFill { display: block; width: 0; height: 100%; background: #ffbf2f; }
 
 

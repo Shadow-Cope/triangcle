@@ -335,6 +335,7 @@ const StudioEditor = (function () {
     selGui = null;
     selService = null;
     selContainer = null;
+    selPrompt = null;
     renderTree();
     renderProps();
     renderGui();
@@ -351,6 +352,7 @@ const StudioEditor = (function () {
     selectedPartSet = new Set();
     lastPartKey = null;
     selContainer = null;
+    selPrompt = null;
     while (world.children.length) {
       const c = world.children[0];
       world.remove(c);
@@ -388,6 +390,7 @@ const StudioEditor = (function () {
     selGui = null;
     selService = null;
     selContainer = null;
+    selPrompt = null;
     renderTree();
     renderProps();
     renderGui();
@@ -433,6 +436,9 @@ const StudioEditor = (function () {
     if (Array.isArray(game.map.workspaceScripts)) {
       game.map.workspaceScripts = game.map.workspaceScripts.filter(s => s.parentPart !== part.name);
     }
+    if (Array.isArray(game.map.prompts)) {
+      game.map.prompts = game.map.prompts.filter(pr => pr.part !== part.name);
+    }
     world.remove(part.mesh);
     disposePart(part);
     parts.splice(i, 1);
@@ -450,6 +456,15 @@ const StudioEditor = (function () {
 
   function deleteSelected() {
     if (selGui) { removeGui(selGui); return; }
+    if (selPrompt) {
+      const list = ensurePrompts();
+      const i = list.indexOf(selPrompt);
+      if (i >= 0) list.splice(i, 1);
+      clearSelection();
+      renderTree();
+      markDirty();
+      return;
+    }
     if (selContainer) {
       removeContainer(selContainer);
       clearSelection();
@@ -479,6 +494,7 @@ const StudioEditor = (function () {
       replicatedStorage: game.map.replicatedStorage || [],
       workspaceScripts: game.map.workspaceScripts || [],
       containers: game.map.containers || [],
+      prompts: game.map.prompts || [],
       vars: game.map.vars || {},
     });
   }
@@ -520,6 +536,7 @@ const StudioEditor = (function () {
       game.map.replicatedStorage = Array.isArray(data.replicatedStorage) ? data.replicatedStorage : [];
       game.map.workspaceScripts = Array.isArray(data.workspaceScripts) ? data.workspaceScripts : [];
       game.map.containers = Array.isArray(data.containers) ? data.containers : [];
+      game.map.prompts = Array.isArray(data.prompts) ? data.prompts : [];
       game.map.vars = data.vars && typeof data.vars === "object" && !Array.isArray(data.vars) ? data.vars : {};
       if (Array.isArray(data.spawn)) game.map.spawn = data.spawn;
       selGui = null; selService = null;
@@ -625,7 +642,7 @@ const StudioEditor = (function () {
   function acceptsGui(container, cls) {
     if (!container) return cls === "ScreenGui";
     if (cls === "ScreenGui") return false;
-    return container.class === "ScreenGui" || container.class === "Frame" || container.class === "Folder";
+    return container.class === "ScreenGui" || container.class === "Frame" || container.class === "ScrollingFrame" || container.class === "Folder";
   }
 
   function guiListOf(node) {
@@ -730,6 +747,26 @@ const StudioEditor = (function () {
     setTimeout(() => { const input = $("stRenameC"); if (input) { input.focus(); input.select(); } }, 30);
   }
 
+  function renamePrompt(pr) {
+    if (!pr) return;
+    StudioUI.dialog({
+      title: "Rename ProximityPrompt",
+      body: '<label class="rsField">Name<input id="stRenameP" type="text" maxlength="40" spellcheck="false" value="' + esc(pr.name) + '"></label>',
+      buttons: [
+        { label: "Cancel" },
+        {
+          label: "Rename",
+          primary: true,
+          onClick: () => {
+            const value = String($("stRenameP").value || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
+            if (value) { pr.name = value; renderTree(); renderProps(); markDirty(); }
+          },
+        },
+      ],
+    });
+    setTimeout(() => { const input = $("stRenameP"); if (input) { input.focus(); input.select(); } }, 30);
+  }
+
   /* ---- right-click context menu ---- */
   let ctxTarget = null;
 
@@ -741,6 +778,7 @@ const StudioEditor = (function () {
 
   function canInsertInto(target) {
     if (target.kind === "container") return true;
+    if (target.kind === "prompt") return false;
     if (target.kind === "part") return true;
     if (target.kind === "service") return target.key === "workspace" || target.key === "starterGui" || target.key === "replicatedStorage";
     return !!target.node && !isScript(target.node) && !isUIModifier(target.node);
@@ -754,7 +792,7 @@ const StudioEditor = (function () {
       '<button type="button" class="stCtxItem" data-cmd="' + cmd + '"' + (enabled ? "" : " disabled") + "><span class=\"stCtxLabel\">" + label + "</span>" +
       (hint ? "<kbd>" + hint + "</kbd>" : "") + "</button>";
     const editable = target.kind !== "service";
-    const isContainer = target.kind === "container";
+    const isContainer = target.kind === "container" || target.kind === "prompt";
     let html = "";
     if (canInsertInto(target)) html += item("Insert Object", "insert", true, "");
     if (html) html += '<div class="stCtxSep"></div>';
@@ -762,7 +800,7 @@ const StudioEditor = (function () {
     html += item("Cut", "cut", editable && !isContainer, "Ctrl+X");
     html += item("Paste Into", "paste", !!clip && !isContainer, "Ctrl+V");
     html += item("Duplicate", "duplicate", editable && !isContainer, "Ctrl+D");
-    if (target.kind === "gui" || isContainer) html += item("Rename", "rename", true, "F2");
+    if (target.kind === "gui" || isContainer || target.kind === "prompt") html += item("Rename", "rename", true, "F2");
     html += '<div class="stCtxSep"></div>';
     html += item("Delete", "delete", editable, "Del");
     menu.innerHTML = html;
@@ -797,6 +835,7 @@ const StudioEditor = (function () {
     if (cmd === "duplicate") { duplicateSelected(); return; }
     if (cmd === "rename") {
       if (target.kind === "container") renameContainer(target.node);
+      else if (target.kind === "prompt") renamePrompt(target.node);
       else if (target.node) renameGui(target.node);
       return;
     }
@@ -825,9 +864,11 @@ const StudioEditor = (function () {
   ];
   const FOLDER_ICON = '<svg class="rsTreeIco" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
   const PART_ICON = '<svg class="rsTreeIco" viewBox="0 0 24 24"><path d="M4 9h16v10H4zM4 9l3-3h10l3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+  const PROMPT_ICON = '<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7 10h10M7 14h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
   const GUI_ICON = {
     ScreenGui: '<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3 8h18" stroke="currentColor" stroke-width="1.7"/></svg>',
     Frame: '<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>',
+    ScrollingFrame: '<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="4" y="4" width="13" height="16" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M20 6v12M18 8l2-2 2 2M18 16l2 2 2-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     TextLabel: '<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7 10.5h10M7 13.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     TextButton: '<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     ImageLabel: '<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="8.5" cy="9.5" r="1.6" fill="currentColor"/><path d="M4 17l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
@@ -847,7 +888,7 @@ const StudioEditor = (function () {
   };
 
   let selGui = null, selService = null, guiSeq = 0, guiDrag = null, insertTarget = null;
-  let selContainer = null, containerSeq = 0;
+  let selContainer = null, containerSeq = 0, selPrompt = null, promptSeq = 0;
   const expanded = { workspace: true, replicatedStorage: true, starterGui: true };
 
   function ensureGui() {
@@ -856,6 +897,7 @@ const StudioEditor = (function () {
     if (!Array.isArray(game.map.replicatedStorage)) game.map.replicatedStorage = [];
     if (!Array.isArray(game.map.workspaceScripts)) game.map.workspaceScripts = [];
     if (!Array.isArray(game.map.containers)) game.map.containers = [];
+    if (!Array.isArray(game.map.prompts)) game.map.prompts = [];
     if (!game.map.vars || typeof game.map.vars !== "object" || Array.isArray(game.map.vars)) game.map.vars = {};
     for (const list of [game.map.gui, game.map.replicatedStorage, game.map.workspaceScripts]) migrateScriptVars(list);
   }
@@ -899,6 +941,13 @@ const StudioEditor = (function () {
       if (cls === "UIPadding") return { PaddingTop: 8, PaddingBottom: 8, PaddingLeft: 8, PaddingRight: 8 };
       if (cls === "UIListLayout") return { FillDirection: "Vertical", Padding: 8, HorizontalAlignment: "Left", VerticalAlignment: "Top" };
       if (cls === "UIGridLayout") return { CellSizeX: 64, CellSizeY: 64, PaddingX: 8, PaddingY: 8, FillDirection: "Horizontal" };
+    }
+    if (cls === "ScrollingFrame") {
+      return Object.assign(base, {
+        Size: [0, 320, 0, 240], BackgroundColor3: "#1a1a1a", BackgroundTransparency: 0.15,
+        ClipsDescendants: true, CanvasSize: [0, 0, 0, 480], CanvasPosition: [0, 0, 0, 0],
+        ScrollBarThickness: 8, ScrollBarImageColor3: "#8a8a8a", ScrollingDirection: "Y",
+      });
     }
     if (cls === "TextLabel" || cls === "TextButton") {
       return Object.assign(base, {
@@ -1292,7 +1341,7 @@ const StudioEditor = (function () {
     }
     const padM = uiMod(node, "UIPadding");
     let host = el, childW = width, childH = height;
-    if (padM) {
+    if (padM && node.class !== "ScrollingFrame") {
       const pt = Math.max(0, Number(padM.props.PaddingTop) || 0), pb = Math.max(0, Number(padM.props.PaddingBottom) || 0);
       const pl = Math.max(0, Number(padM.props.PaddingLeft) || 0), pr = Math.max(0, Number(padM.props.PaddingRight) || 0);
       if (node.class === "TextLabel" || node.class === "TextButton") el.style.padding = pt + "px " + pr + "px " + pb + "px " + pl + "px";
@@ -1302,6 +1351,29 @@ const StudioEditor = (function () {
       el.appendChild(host);
       childW = Math.max(1, width - pl - pr);
       childH = Math.max(1, height - pt - pb);
+    }
+    if (node.class === "ScrollingFrame") {
+      el.style.overflow = "visible";
+      const scroller = document.createElement("div");
+      scroller.className = "stGuiScroll";
+      const dir = p.ScrollingDirection || "Y";
+      scroller.style.overflowY = dir === "X" ? "hidden" : "auto";
+      scroller.style.overflowX = dir === "Y" ? "hidden" : "auto";
+      const canvas = document.createElement("div");
+      canvas.className = "stGuiScrollCanvas";
+      const cw = Math.max(width, Math.max(1, toPx(p.CanvasSize, width)));
+      const ch = Math.max(height, Math.max(1, toPx(p.CanvasSize.slice(2), height)));
+      canvas.style.width = cw + "px";
+      canvas.style.height = ch + "px";
+      scroller.appendChild(canvas);
+      el.appendChild(scroller);
+      el.style.setProperty("--sb", Math.max(0, Number(p.ScrollBarThickness) || 8) + "px");
+      el.style.setProperty("--sbc", p.ScrollBarImageColor3 || "#8a8a8a");
+      scroller.scrollLeft = Math.max(0, toPx(p.CanvasPosition || [0,0,0,0], width));
+      scroller.scrollTop = Math.max(0, toPx((p.CanvasPosition || [0,0,0,0]).slice(2), height));
+      host = canvas;
+      childW = cw;
+      childH = ch;
     }
     for (const child of node.children || []) {
       if (isUIModifier(child)) continue;
@@ -1388,6 +1460,7 @@ const StudioEditor = (function () {
     selGui = hit ? hit.node : null;
     selService = null;
     selContainer = null;
+    selPrompt = null;
     if (selGui) { setPartSelection([], null); lastPartKey = null; }
     renderTree();
     renderProps();
@@ -1413,6 +1486,7 @@ const StudioEditor = (function () {
     selContainer = c;
     selGui = null;
     selService = null;
+    selPrompt = null;
     if (c.class === "Model") {
       const list = parts.filter(p => partInContainer(p, c.id));
       setPartSelection(list, list[0] || null);
@@ -1421,6 +1495,22 @@ const StudioEditor = (function () {
       setPartSelection([], null);
       lastPartKey = null;
     }
+    renderTree();
+    renderProps();
+    renderGui();
+    updateGizmo();
+    syncEditMenu();
+  }
+
+  function selectPrompt(id) {
+    const pr = promptById(id);
+    if (!pr) { clearSelection(); return; }
+    selPrompt = pr;
+    selGui = null;
+    selService = null;
+    selContainer = null;
+    setPartSelection([], null);
+    lastPartKey = null;
     renderTree();
     renderProps();
     renderGui();
@@ -1462,15 +1552,32 @@ const StudioEditor = (function () {
   }
   function containerById(id) { return ensureContainers().find(c => c.id === id) || null; }
   function containerName(id) { const c = containerById(id); return c ? c.name : ""; }
+  function ensurePrompts() {
+    if (!game || !game.map) return [];
+    if (!Array.isArray(game.map.prompts)) game.map.prompts = [];
+    return game.map.prompts;
+  }
+  function promptById(id) { return ensurePrompts().find(p => p.id === id) || null; }
+  function promptRowHtml(pr, depth) {
+    return '<div class="rsTreeRow rsChild' + (selPrompt === pr ? " on" : "") + '" data-prompt="' + esc(pr.id) + '" role="treeitem" tabindex="-1" aria-label="ProximityPrompt ' + esc(pr.name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
+      + '<span class="rsTwistyWrap"></span>'
+      + PROMPT_ICON + '<span class="rsTreeName">' + esc(pr.name) + "</span>"
+      + '<span class="rsTreeClass">ProximityPrompt</span></div>';
+  }
   function partRowHtml(p, depth) {
     const kids = (game.map.workspaceScripts || []).filter(s => s.parentPart === p.name);
+    const prompts = ensurePrompts().filter(pr => pr.part === p.name);
+    const total = kids.length + prompts.length;
     const isOpen = expanded[p.key] !== false;
     let html = '<div class="rsTreeRow rsChild' + (selectedPartSet.has(p) ? " on" : "") + '" data-part="' + p.key + '" draggable="true" role="treeitem" tabindex="-1" aria-label="Part ' + esc(p.name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
-      + twisty(p.key, kids.length > 0)
+      + twisty(p.key, total > 0)
       + PART_ICON + '<span class="rsTreeName">' + esc(p.name) + "</span>"
-      + (kids.length ? '<span class="rsTreeClass">' + kids.length + ' script' + (kids.length === 1 ? "" : "s") + "</span>" : "")
-      + insertBtn("part:" + p.key, "", "Insert a script into " + p.name) + "</div>";
-    if (isOpen && kids.length) html += '<div class="rsTreeKids">' + kids.map(n => guiRowHtml(n, depth + 1)).join("") + "</div>";
+      + (total ? '<span class="rsTreeClass">' + total + ' child' + (total === 1 ? "" : "ren") + "</span>" : "")
+      + insertBtn("part:" + p.key, "", "Insert a script or proximity prompt into " + p.name) + "</div>";
+    if (isOpen && total) {
+      const rows = prompts.map(pr => promptRowHtml(pr, depth + 1)).concat(kids.map(n => guiRowHtml(n, depth + 1)));
+      html += '<div class="rsTreeKids">' + rows.join("") + "</div>";
+    }
     return html;
   }
   function containerRowHtml(c, depth) {
@@ -1553,7 +1660,7 @@ const StudioEditor = (function () {
         .concat([{ label: "Folder", cls: "Folder" }, { label: "Model", cls: "Model" }]);
     }
     if (target.kind === "part") {
-      return [{ label: "Script", cls: "Script" }, { label: "LocalScript", cls: "LocalScript" }];
+      return [{ label: "ProximityPrompt", cls: "ProximityPrompt" }, { label: "Script", cls: "Script" }, { label: "LocalScript", cls: "LocalScript" }];
     }
     if (target.kind === "replicatedStorage") {
       return [{ label: "Script", cls: "Script" }, { label: "LocalScript", cls: "LocalScript" }];
@@ -1573,6 +1680,7 @@ const StudioEditor = (function () {
       if (c === "ScreenGui") {
         return [
           { label: "Frame", cls: "Frame" },
+          { label: "ScrollingFrame", cls: "ScrollingFrame" },
           { label: "TextLabel", cls: "TextLabel" },
           { label: "TextButton", cls: "TextButton" },
           { label: "ImageLabel", cls: "ImageLabel" },
@@ -1583,6 +1691,18 @@ const StudioEditor = (function () {
       if (c === "Frame") {
         return [
           { label: "Frame", cls: "Frame" },
+          { label: "ScrollingFrame", cls: "ScrollingFrame" },
+          { label: "TextLabel", cls: "TextLabel" },
+          { label: "TextButton", cls: "TextButton" },
+          { label: "ImageLabel", cls: "ImageLabel" },
+          { label: "ImageButton", cls: "ImageButton" },
+          { label: "Folder", cls: "Folder" },
+        ].concat(mods);
+      }
+      if (c === "ScrollingFrame") {
+        return [
+          { label: "Frame", cls: "Frame" },
+          { label: "ScrollingFrame", cls: "ScrollingFrame" },
           { label: "TextLabel", cls: "TextLabel" },
           { label: "TextButton", cls: "TextButton" },
           { label: "ImageLabel", cls: "ImageLabel" },
@@ -1593,6 +1713,7 @@ const StudioEditor = (function () {
       if (c === "Folder") {
         return [
           { label: "Frame", cls: "Frame" },
+          { label: "ScrollingFrame", cls: "ScrollingFrame" },
           { label: "TextLabel", cls: "TextLabel" },
           { label: "TextButton", cls: "TextButton" },
           { label: "ImageLabel", cls: "ImageLabel" },
@@ -1650,6 +1771,7 @@ const StudioEditor = (function () {
       return;
     }
     if (target.kind === "part") {
+      if (cls === "ProximityPrompt") { addPrompt(target.part); return; }
       if (cls) {
         const node = insertNodeInto(game.map.workspaceScripts, cls);
         node.parentPart = target.part.name;
@@ -1688,6 +1810,25 @@ const StudioEditor = (function () {
     selectContainer(c.id);
     markDirty();
     return c;
+  }
+
+  function addPrompt(part) {
+    if (!part) return;
+    ensurePrompts();
+    let name = "ProximityPrompt", n = 1;
+    while (ensurePrompts().some(pr => pr.name === name)) { n++; name = "ProximityPrompt " + n; }
+    const pr = {
+      id: "pr" + (++promptSeq) + Math.random().toString(36).slice(2, 5),
+      name, part: part.name,
+      actionText: "Use", objectText: part.name,
+      holdDuration: 0, maxActivationDistance: 10, enabled: true, keyboardKey: "E",
+    };
+    ensurePrompts().push(pr);
+    expanded[part.key] = true;
+    renderTree();
+    selectPrompt(pr.id);
+    markDirty();
+    return pr;
   }
 
   /* ---- GUI properties ---- */
@@ -1806,6 +1947,14 @@ const StudioEditor = (function () {
         + guiBoolRow("Visible", "Visible", p.Visible)
         + guiNumberRow("ZIndex", "ZIndex", p.ZIndex, 1)
         + guiBoolRow("ClipsDescendants", "ClipsDescendants", p.ClipsDescendants);
+      if (node.class === "ScrollingFrame") {
+        html += '<div class="rsPropGroup">Scrolling</div>'
+          + guiVecRow("CanvasSize", "CanvasSize", p.CanvasSize)
+          + guiVecRow("CanvasPosition", "CanvasPosition", p.CanvasPosition)
+          + guiNumberRow("ScrollBarThickness", "ScrollBarThickness", p.ScrollBarThickness, 1, 0, 40)
+          + guiColorRow("ScrollBarImageColor3", "ScrollBarImageColor3", p.ScrollBarImageColor3)
+          + guiSelectRow("ScrollingDirection", "ScrollingDirection", ["X", "Y", "XY"], p.ScrollingDirection);
+      }
       if (node.class === "TextLabel" || node.class === "TextButton") {
         html += '<div class="rsPropGroup">Text</div>'
           + '<div class="rsPropRow"><span class="rsPropLabel">Text</span><textarea data-gp="Text" rows="2" maxlength="400">' + esc(p.Text) + "</textarea></div>"
@@ -1976,6 +2125,8 @@ const StudioEditor = (function () {
     onKey:   { cat: "event", label: "when key {key} is pressed", args: { key: "space" }, hat: true },
     onVariable: { cat: "event", label: "when {var} {op} {value}", args: { var: "", op: "=", value: "0" }, hat: true },
     onVarChanged: { cat: "event", label: "when {var} changes", args: { var: "" }, hat: true },
+    onScroll: { cat: "event", label: "when {target} is scrolled", args: { target: "" }, hat: true },
+    onPrompt: { cat: "event", label: "when prompt on {part} is triggered", args: { part: "" }, hat: true },
     onDeath: { cat: "event", label: "when player dies", args: {}, hat: true },
     onRespawn: { cat: "event", label: "when player respawns", args: {}, hat: true },
     every:   { cat: "event", label: "every {n} seconds", args: { n: "1" }, hat: true },
@@ -2028,6 +2179,7 @@ const StudioEditor = (function () {
     setGuiRotation:  { cat: "ui", label: "set rotation of {target} to {n} degrees", args: { target: "", n: "0" } },
     setGuiBgTransparency: { cat: "ui", label: "set background transparency of {target} to {n}", args: { target: "", n: "0" } },
     setGuiTextTransparency: { cat: "ui", label: "set text transparency of {target} to {n}", args: { target: "", n: "0" } },
+    scrollTo:  { cat: "ui", label: "scroll {target} to x {x} y {y}", args: { target: "", x: "0", y: "0" } },
     tweenGui:  { cat: "ui", label: "tween {target} to x {x} y {y} in {n} seconds", args: { target: "", x: "0.5", y: "0.5", n: "1" } },
 
     partColor:  { cat: "part", label: "set colour of part {part} to {color}", args: { part: "", color: "#ff4444" } },
@@ -2053,6 +2205,8 @@ const StudioEditor = (function () {
     rotatePartVar: { cat: "part", label: "rotate part named by variable {partVar} by {x} {y} {z} degrees", args: { partVar: "", x: "0", y: "90", z: "0" } },
     tweenPartVar:  { cat: "part", label: "tween part named by variable {partVar} to {x} {y} {z} in {n} seconds", args: { partVar: "", x: "0", y: "3", z: "0", n: "1" } },
     destroyPartVar:{ cat: "part", label: "destroy part named by variable {partVar}", args: { partVar: "" } },
+    setPromptProp:{ cat: "world", label: "set prompt on {part} {promptProp} to {value}", args: { part: "", promptProp: "ActionText", value: "Use" } },
+    setPartProp:{ cat: "part", label: "set {partProp} of part {part} to {value}", args: { part: "", partProp: "Transparency", value: "0" } },
     destroyPart:{ cat: "part", label: "destroy part {part}", args: { part: "" } },
 
     teleport:   { cat: "world", label: "teleport player to {x} {y} {z}", args: { x: "0", y: "3", z: "0" } },
@@ -2078,7 +2232,7 @@ const StudioEditor = (function () {
   };
   const BLOCK_CATS = { event: "Events", flow: "Flow", var: "Variables", ui: "UI", part: "Parts", world: "Player", debug: "Debug" };
   const BLOCK_COLORS = { event: "#8a6a2f", flow: "#7c5a2d", var: "#9a5a2c", ui: "#2f5d8a", part: "#35664a", world: "#4a5568", debug: "#5a4a7a" };
-  const BLOCK_PROPS = ["Text", "TextColor3", "TextSize", "TextTransparency", "BackgroundColor3", "BackgroundTransparency", "BorderSizePixel", "Visible", "ZIndex", "Position", "Size", "Rotation", "Image", "ImageTransparency"];
+  const BLOCK_PROPS = ["Text", "TextColor3", "TextSize", "TextTransparency", "BackgroundColor3", "BackgroundTransparency", "BorderSizePixel", "Visible", "ZIndex", "Position", "Size", "Rotation", "Image", "ImageTransparency", "CanvasSize", "CanvasPosition", "ScrollBarThickness", "ScrollBarImageColor3", "ScrollingDirection"];
   const BLOCK_OPS = ["=", "≠", "<", ">", "≥", "≤"];
 
   let scriptEdit = null, selectedBlock = null, blockSeq = 0;
@@ -2308,7 +2462,7 @@ const StudioEditor = (function () {
   }
 
   function blockSlotPlaceholder(key) {
-    return ({ target: "object", prop: "property", op: "=", n: "number", text: "text", value: "value", on: "yes / no", key: "key", var2: "variable", var3: "variable", partVar: "variable", mop: "+", min: "number", max: "number", sx: "size", sy: "size", sz: "size", material: "material", shape: "shape" })[key] || key;
+    return ({ target: "object", prop: "property", promptProp: "property", partProp: "property", op: "=", n: "number", text: "text", value: "value", on: "yes / no", key: "key", var2: "variable", var3: "variable", partVar: "variable", mop: "+", min: "number", max: "number", sx: "size", sy: "size", sz: "size", material: "material", shape: "shape" })[key] || key;
   }
 
   function blockInputHtml(key, block) {
@@ -2339,6 +2493,8 @@ const StudioEditor = (function () {
       return '<select class="blkInput"' + common + ">" + SHAPES.map((name, i) => '<option value="' + i + '"' + (String(i) === String(value) ? " selected" : "") + ">" + esc(name) + "</option>").join("") + "</select>";
     }
     if (key === "prop") return '<select class="blkInput"' + common + ">" + optionList(BLOCK_PROPS, value || "Text") + "</select>";
+    if (key === "promptProp") return '<select class="blkInput"' + common + ">" + optionList(["ActionText", "ObjectText", "Enabled", "HoldDuration", "MaxActivationDistance", "KeyboardKey"], value || "ActionText") + "</select>";
+    if (key === "partProp") return '<select class="blkInput"' + common + ">" + optionList(["Color", "Transparency", "Anchored", "CanCollide", "Material"], value || "Transparency") + "</select>";
     if (key === "op") return '<select class="blkInput"' + common + ">" + optionList(BLOCK_OPS, value || "=") + "</select>";
     if (key === "key") {
       const list = [["space", "Space"], ["w", "W"], ["a", "A"], ["s", "S"], ["d", "D"], ["shift", "Shift"], ["e", "E"], ["q", "Q"], ["r", "R"], ["f", "F"], ["g", "G"], ["enter", "Enter"], ["arrowup", "Up"], ["arrowdown", "Down"], ["arrowleft", "Left"], ["arrowright", "Right"]];
@@ -2690,6 +2846,20 @@ const StudioEditor = (function () {
 
   function renderProps() {
     const box = $("stProps");
+    if (selPrompt) {
+      const pr = selPrompt;
+      box.innerHTML =
+        `<div class="rsPropGroup">ProximityPrompt</div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">Name</span><input type="text" data-pprop="name" maxlength="40" value="${esc(pr.name)}"></div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">Part</span><span class="rsPropVal">${esc(pr.part)}</span></div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">ActionText</span><input type="text" data-pprop="actionText" maxlength="80" value="${esc(pr.actionText)}"></div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">ObjectText</span><input type="text" data-pprop="objectText" maxlength="80" value="${esc(pr.objectText)}"></div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">HoldDuration</span><input type="number" step="0.1" min="0" max="30" data-pprop="holdDuration" value="${round(+pr.holdDuration || 0, 10)}"></div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">MaxDistance</span><input type="number" step="1" min="1" max="500" data-pprop="maxActivationDistance" value="${round(+pr.maxActivationDistance || 10, 10)}"></div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">Enabled</span><input type="checkbox" data-pprop="enabled"${pr.enabled !== false ? " checked" : ""}></div>`
+        + `<div class="rsPropRow"><span class="rsPropLabel">Key</span><select data-pprop="keyboardKey">${optionList(["E", "F", "G", "Q", "R"], pr.keyboardKey || "E")}</select></div>`;
+      return;
+    }
     if (selGui) { renderGuiProps(box, selGui); return; }
     if (selService) { renderServiceProps(box, selService); return; }
     if (selContainer) {
@@ -2761,6 +2931,16 @@ const StudioEditor = (function () {
   function onPropInput(e) {
     const input = e.target;
     if (input.dataset && (input.dataset.gp || input.dataset.gpvec || input.dataset.gpudim || input.dataset.gpanchor)) { onGuiProp(input); return; }
+    if (selPrompt && input.dataset && input.dataset.pprop) {
+      const key = input.dataset.pprop;
+      if (key === "enabled") selPrompt.enabled = !!input.checked;
+      else if (key === "holdDuration") selPrompt.holdDuration = Math.max(0, Math.min(30, parseFloat(input.value) || 0));
+      else if (key === "maxActivationDistance") selPrompt.maxActivationDistance = Math.max(1, Math.min(500, parseFloat(input.value) || 10));
+      else if (key === "name") { selPrompt.name = String(input.value || "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 40) || "ProximityPrompt"; renderTree(); }
+      else selPrompt[key] = String(input.value == null ? "" : input.value);
+      markDirty();
+      return;
+    }
     const prop = input.dataset ? input.dataset.prop : null;
     if (selContainer && prop === "name") {
       selContainer.name = String(input.value || "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 40);
@@ -2776,6 +2956,7 @@ const StudioEditor = (function () {
       part.className = part.name === "SpawnLocation" ? "SpawnLocation" : "Part";
       if (oldName && oldName !== part.name) {
         for (const s of game.map.workspaceScripts || []) if (s.parentPart === oldName) s.parentPart = part.name;
+        for (const pr of game.map.prompts || []) if (pr.part === oldName) pr.part = part.name;
       }
       renderTree();
     } else if (prop[0] === "p" && prop.length === 2) {
@@ -3197,6 +3378,7 @@ const StudioEditor = (function () {
       if (typing || playing) return;
       if (e.key === "F2" && selGui) { e.preventDefault(); renameGui(selGui); return; }
       if (e.key === "F2" && selContainer) { e.preventDefault(); renameContainer(selContainer); return; }
+      if (e.key === "F2" && selPrompt) { e.preventDefault(); renamePrompt(selPrompt); return; }
       if (e.ctrlKey || e.metaKey) {                       // Edit menu shortcuts
         const k = e.key.toLowerCase();
         if (k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
@@ -3207,7 +3389,7 @@ const StudioEditor = (function () {
         if (k === "d") { e.preventDefault(); duplicateSelected(); return; }
       }
       if (e.key === "F5") { e.preventDefault(); startPlay(e.shiftKey); return; }
-      if ((e.key === "Delete" || e.key === "Backspace") && (selected || selGui || selContainer)) { e.preventDefault(); deleteSelected(); return; }
+      if ((e.key === "Delete" || e.key === "Backspace") && (selected || selGui || selContainer || selPrompt)) { e.preventDefault(); deleteSelected(); return; }
       const k = e.key.toLowerCase();
       if (["w", "a", "s", "d", "q", "e", " ", "shift", "control"].includes(k)) e.preventDefault();
       keys.add(k);
@@ -3540,6 +3722,8 @@ const StudioEditor = (function () {
       }
       const part = e.target.closest("[data-part]");
       if (part) { selectPart(part.dataset.part, { additive: e.ctrlKey || e.metaKey, range: e.shiftKey }); return; }
+      const prompt = e.target.closest("[data-prompt]");
+      if (prompt) { selectPrompt(prompt.dataset.prompt); return; }
       const cont = e.target.closest("[data-container]");
       if (cont) { selectContainer(cont.dataset.container); return; }
       const gui = e.target.closest("[data-gui]");
@@ -3602,7 +3786,7 @@ const StudioEditor = (function () {
       if (b) insertFromMenu(b);
     });
     $("stTree").addEventListener("contextmenu", e => {
-      const row = e.target.closest("[data-gui], [data-part], [data-container], [data-service]");
+      const row = e.target.closest("[data-gui], [data-part], [data-prompt], [data-container], [data-service]");
       if (!row) return;
       e.preventDefault();
       let target;
@@ -3614,6 +3798,9 @@ const StudioEditor = (function () {
       } else if (row.dataset.part) {
         selectPart(row.dataset.part);
         target = { kind: "part", part: selected, el: row };
+      } else if (row.dataset.prompt) {
+        selectPrompt(row.dataset.prompt);
+        target = { kind: "prompt", node: selPrompt, el: row };
       } else if (row.dataset.container) {
         selectContainer(row.dataset.container);
         target = { kind: "container", node: selContainer, el: row };
@@ -3632,6 +3819,8 @@ const StudioEditor = (function () {
       runContextCommand(cmd, target);
     });
     $("stTree").addEventListener("dblclick", e => {
+      const pr = e.target.closest("[data-prompt]");
+      if (pr) { const p = promptById(pr.dataset.prompt); if (p) renamePrompt(p); return; }
       const cont = e.target.closest("[data-container]");
       if (cont) { const c = containerById(cont.dataset.container); if (c) renameContainer(c); return; }
       const row = e.target.closest("[data-gui]");

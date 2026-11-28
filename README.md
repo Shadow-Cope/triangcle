@@ -153,6 +153,7 @@ The first version has:
     (make a new part at a position/size/colour and store its name in a variable), **clone**, material changes,
     absolute rotation and variable-driven walk speed / jump power / gravity / damage / heal. UI blocks add size,
     position, background/text colour, text size, rotation, transparency, flashing and show/hide from a variable.
+    There is also a generic **set part property** block (colour, transparency, anchored, collide, material).
   - **Explorer groups and multi-select**: Workspace can hold **Folder** and **Model** objects (insert them from the
     Workspace **+** menu); parts, folders and models can be dragged into each other and back onto Workspace.
     **Ctrl-click** parts to select several (or **Shift-click** for a range); the move/scale/rotate gizmo then works on
@@ -161,9 +162,15 @@ The first version has:
     and parts. Scripts run in the playtest and in published games - server scripts first, then local ones.
     **Home &gt; Open a Template &gt; Relay Ascent** is a finished showcase using all of it (obby, sequence puzzle,
     moving platform, pads, charge pips, timer, lifting door, help/reset buttons, trophy).
-  - **UI objects**: insert Frame, TextLabel, TextButton, ImageLabel, ImageButton and Folder from a ScreenGui or Frame.
-    Any visual object can also hold **UICorner**, **UIStroke**, **UIGradient**, **UIPadding**, **UIListLayout**,
-    **UIGridLayout**, **UIAspectRatioConstraint** and **UIScale** (use the row's **+** or right-click > Insert Object).
+  - **UI objects**: insert Frame, **ScrollingFrame**, TextLabel, TextButton, ImageLabel, ImageButton and Folder from a
+    ScreenGui or Frame. Any visual object can also hold **UICorner**, **UIStroke**, **UIGradient**, **UIPadding**,
+    **UIListLayout**, **UIGridLayout**, **UIAspectRatioConstraint** and **UIScale** (use the row's **+** or
+    right-click > Insert Object). ScrollingFrames have **CanvasSize**, **CanvasPosition**, **ScrollBarThickness** and
+    **ScrollingDirection**; scripts can listen with **when &lt;object&gt; is scrolled** and jump with **scroll to x/y**.
+  - **Proximity prompts**: press **+** on a part to insert a **ProximityPrompt**, then edit its **ActionText**,
+    **ObjectText**, **HoldDuration**, **MaxActivationDistance**, **Enabled** and **Key** in Properties. In play it
+    appears near the part and fires the **when prompt on &lt;part&gt; is triggered** hat; runtime blocks can change its
+    action/object text, hold duration, distance, key and enabled state.
   - **Camera**: `WASD` move, right-drag look, middle-drag pan, `Q`/`E` down/up, wheel zoom, `Shift` faster.
     `Ctrl+S` / File > Save stores the game and refreshes its card thumbnail; Help > Camera controls lists them all.
   - **Play testing**: **Play** (Home ribbon, Test > Play game, or `F5`) runs the real game on the map you built:
