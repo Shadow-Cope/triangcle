@@ -169,7 +169,7 @@ The first version has:
     **ScrollingDirection**; scripts can listen with **when &lt;object&gt; is scrolled** and jump with **scroll to x/y**.
   - **Proximity prompts**: press **+** on a part to insert a **ProximityPrompt**, then edit its **ActionText**,
     **ObjectText**, **HoldDuration**, **MaxActivationDistance**, **Enabled** and **Key** in Properties. In play it
-    appears near the part and fires the **when prompt on &lt;part&gt; is triggered** hat; runtime blocks can change its
+    floats above the part and fires the **when prompt on &lt;part&gt; is triggered** hat; runtime blocks can change its
     action/object text, hold duration, distance, key and enabled state.
   - **Camera**: `WASD` move, right-drag look, middle-drag pan, `Q`/`E` down/up, wheel zoom, `Shift` faster.
     `Ctrl+S` / File > Save stores the game and refreshes its card thumbnail; Help > Camera controls lists them all.

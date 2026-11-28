@@ -1259,7 +1259,7 @@ const VAR_CHANGE_HANDLERS = [];
 const DEATH_HANDLERS = [];
 const RESPAWN_HANDLERS = [];
 const PROMPT_HANDLERS = [];
-const PROMPT = { list: [], active: null, hold: 0, holding: false, timer: 0, el: null };
+const PROMPT = { list: [], active: null, hold: 0, holding: false, timer: 0, raf: 0, el: null };
 
 function scriptVar(map, name) {
   return map && map.vars && Object.prototype.hasOwnProperty.call(map.vars, name) ? map.vars[name] : "";
@@ -1286,7 +1286,7 @@ function promptUI() {
   const el = document.createElement("div");
   el.id = "proxPrompt";
   el.hidden = true;
-  el.innerHTML = '<span class="ppKey">E</span><span class="ppText"><b class="ppObj"></b><span class="ppAct"></span></span><span class="ppBar"><i class="ppFill"></i></span>';
+  el.innerHTML = '<span class="ppKeyWrap"><span class="ppRing"></span><span class="ppKey">E</span></span><span class="ppText"><b class="ppObj"></b><span class="ppAct"></span></span>';
   document.body.appendChild(el);
   PROMPT.el = el;
   return el;
@@ -1305,9 +1305,32 @@ function paintPrompt() {
   el.querySelector(".ppObj").textContent = pr.objectText || pr.part || "";
   el.querySelector(".ppAct").textContent = pr.actionText || "Use";
   const dur = Math.max(0, guiNum(pr.holdDuration));
-  const bar = el.querySelector(".ppBar");
-  bar.hidden = dur <= 0;
-  el.querySelector(".ppFill").style.width = (dur > 0 ? Math.min(100, (PROMPT.hold / dur) * 100) : 0) + "%";
+  const pct = dur > 0 ? Math.min(100, (PROMPT.hold / dur) * 100) : 0;
+  const wrap = el.querySelector(".ppKeyWrap");
+  wrap.style.setProperty("--hold", pct.toFixed(1));
+  el.querySelector(".ppRing").classList.toggle("on", dur > 0 && PROMPT.holding);
+  positionPrompt();
+}
+function positionPrompt() {
+  const el = PROMPT.el, pr = PROMPT.active;
+  if (!el || !pr || el.hidden) return;
+  const mesh = PART_MESHES.get(pr.part), info = PART_INFO.get(pr.part);
+  if (!mesh) { el.hidden = true; return; }
+  const pos = mesh.position.clone();
+  pos.y += (info ? info.size[1] / 2 : 1) + 0.85;
+  const view = pos.clone().project(camera);
+  if (view.z > 1 || view.z < -1) { el.hidden = true; return; }
+  const x = (view.x * 0.5 + 0.5) * window.innerWidth;
+  const y = (-view.y * 0.5 + 0.5) * window.innerHeight;
+  const dist = camera.position.distanceTo(mesh.position);
+  const s = Math.max(0.72, Math.min(1.12, 1.18 - dist * 0.012));
+  el.style.left = x + "px";
+  el.style.top = y + "px";
+  el.style.transform = "translate(-50%, -100%) scale(" + s.toFixed(3) + ")";
+}
+function promptFrame() {
+  if (PROMPT.active && PROMPT.el && !PROMPT.el.hidden) positionPrompt();
+  PROMPT.raf = requestAnimationFrame(promptFrame);
 }
 function updateProximity() {
   if (!PROMPT.list.length) { hidePrompt(); return; }
@@ -1346,8 +1369,11 @@ function setupPrompts(map) {
   PROMPT.active = null; PROMPT.hold = 0; PROMPT.holding = false;
   if (PROMPT.timer) clearInterval(PROMPT.timer);
   PROMPT.timer = 0;
+  if (PROMPT.raf) cancelAnimationFrame(PROMPT.raf);
+  PROMPT.raf = 0;
   if (!PROMPT.list.length) { hidePrompt(); return; }
   PROMPT.timer = setInterval(updateProximity, 100);
+  PROMPT.raf = requestAnimationFrame(promptFrame);
   updateProximity();
 }
 window.addEventListener("keydown", e => {

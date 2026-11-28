@@ -94,7 +94,7 @@ const StudioUI = (function () {
       show/hide from a variable, <b>scroll a ScrollingFrame</b>, or tween a UI element to a new screen position.
       <b>Proximity prompts:</b> press <b>+</b> on a part and insert a <b>ProximityPrompt</b>; edit its
       <b>ActionText</b>, <b>ObjectText</b>, <b>HoldDuration</b>, <b>MaxActivationDistance</b>, <b>Enabled</b> and
-      <b>Key</b> in Properties. In play, walk near the part to see the prompt and press its key; use
+      <b>Key</b> in Properties. In play, walk near the part and the prompt floats above it; press its key to trigger it. Use
       <b>when prompt on &lt;part&gt; is triggered</b> to connect it to a script, and
       <b>set prompt on &lt;part&gt; ...</b> to change it at runtime.
       <b>Folders and Models</b> in Workspace group parts: press <b>+</b> on Workspace or a folder to add them, drag parts
