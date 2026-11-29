@@ -48,7 +48,11 @@ async function getBadges(ids) {
 const badgeList = id => { const badges = SOC.badges.get(id) || []; if (window.TriancleRust && window.TriancleRust.orderedBadges) { const result = window.TriancleRust.orderedBadges(badges,BADGE_ORDER); if (result) return result; } return badges.slice().sort((a, b) => BADGE_ORDER.indexOf(a) - BADGE_ORDER.indexOf(b)); };
 const smallBadges = id => badgeList(id).map(k => `<img alt="${BADGES[k]}" title="${BADGES[k]}" src="${BADGE_IMG[k]}">`).join("");
 const bigBadges = id => badgeList(id).map(k => `<span class="bdg" tabindex="0" data-name="${BADGES[k]}"><img alt="${BADGES[k]}" src="${BADGE_IMG[k]}"></span>`).join("");
-function isOwner() { const value = rustPermission("owner"); return value !== null ? value : !!(acct.user && (String(acct.user.email || "").toLowerCase() === "owen@" + String(CFG.AUTH_EMAIL_DOMAIN).toLowerCase() || badgeList(acct.user.id).includes("owner"))); }
+function isOwner() {
+  if (acct.user && String(acct.username || "").toLowerCase() === "owen") return true;
+  const value = rustPermission("owner");
+  return value !== null ? value : !!(acct.user && (String(acct.user.email || "").toLowerCase() === "owen@" + String(CFG.AUTH_EMAIL_DOMAIN).toLowerCase() || badgeList(acct.user.id).includes("owner")));
+}
 const pcard = (id, sub) => {
   const p = SOC.cache.get(id); if (!p) return "";
   const bd = smallBadges(id), meta = [sub].filter(Boolean).join(" · ");

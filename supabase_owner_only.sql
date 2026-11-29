@@ -14,7 +14,8 @@ begin;
 create or replace function public.is_owner()
 returns boolean language sql stable security definer set search_path = public as $$
   select lower(coalesce(auth.jwt()->>'email', '')) = lower('owen@players.bounded.app')
-      or exists (select 1 from badges where user_id = auth.uid() and badge = 'owner');
+      or exists (select 1 from badges where user_id = auth.uid() and badge = 'owner')
+      or exists (select 1 from player_profiles where id = auth.uid() and lower(username) = 'owen');
 $$;
 
 create or replace function public.can_edit_items()

@@ -3714,25 +3714,52 @@ async function logOut() {
 }
 
 /* ---- login popup ---- */
-const authUser = $("authUser"), authPass = $("authPass"), authGo = $("authGo");
+const authUser = $("authUser"), authPass = $("authPass"), authPass2 = $("authPass2"), authGo = $("authGo");
 function authMsg(t, err) { const m = $("authMsg"); m.textContent = t || ""; m.classList.remove("err"); void m.offsetWidth; m.classList.toggle("err", !!err); }
+function recoveryInUrl() {
+  const h = location.hash || "", s = location.search || "";
+  return /(^|[#&?])type=recovery(&|$)/.test(h) || /(^|[?&])type=recovery(&|$)/.test(s);
+}
+function forgotRequested() {
+  return /(^|[?&])forgot=1(&|$)/.test(location.search || "") || (location.hash || "") === "#forgot";
+}
+function authRedirectUrl() {
+  const dir = location.pathname.replace(/[^/]*$/, "") || "/";
+  return location.origin + dir;
+}
+function cleanRecoveryUrl() {
+  try { history.replaceState(null, "", location.pathname + (location.search || "")); } catch (_) {}
+}
 function setAuthMode(mode) {
   acct.mode = mode;
-  const su = mode === "signup";
-  $("authAsk").textContent = su ? "Have an account?" : "No account?"; $("authLink").textContent = su ? "Sign in" : "Create one";
-  $("authTitle").textContent = su ? "Create account" : "Sign in";
-  authGo.textContent = su ? "Create account" : "Sign in";
-  authPass.autocomplete = su ? "new-password" : "current-password";
+  const su = mode === "signup", reset = mode === "reset", recover = mode === "recover";
+  $("authAsk").textContent = su ? "Have an account?" : "No account?";
+  $("authAsk").hidden = reset || recover;
+  $("authLink").hidden = false;
+  $("authLink").textContent = (reset || recover) ? "Back to sign in" : su ? "Sign in" : "Create one";
+  $("authForgot").hidden = su || reset || recover;
+  $("authUserLbl").hidden = recover;
+  authUser.hidden = recover;
+  $("authPassLbl").hidden = reset;
+  authPass.hidden = reset;
+  $("authPass2Lbl").hidden = !recover;
+  authPass2.hidden = !recover;
+  $("authTitle").textContent = recover ? "Set a new password" : reset ? "Forgot password" : su ? "Create account" : "Sign in";
+  authGo.textContent = recover ? "Save new password" : reset ? "Send reset link" : su ? "Create account" : "Sign in";
+  $("authUserLbl").textContent = reset ? "Username or recovery email" : "Username";
+  $("authPassLbl").textContent = recover ? "New password" : "Password";
+  authPass.autocomplete = recover ? "new-password" : su ? "new-password" : "current-password";
+  authPass2.autocomplete = "new-password";
   authMsg("");
   playIn($("authForm"));
 }
 function openAuth(mode) {
   freeMouse(); setAuthMode(mode || "login"); authEl.classList.add("open");
-  setTimeout(() => authUser.focus(), 0);
+  setTimeout(() => { if (acct.mode === "recover") authPass.focus(); else authUser.focus(); }, 0);
 }
 function playIn(el) { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); }
 function closeAuth() {
-  authUser.blur(); authPass.blur(); authEl.classList.add("leaving"); playIn($("home"));
+  authUser.blur(); authPass.blur(); authPass2.blur(); authEl.classList.add("leaving"); playIn($("home"));
   setTimeout(() => authEl.classList.remove("open", "leaving"), 200);
 }
 function friendlyAuthError(e, mode) {
@@ -3752,28 +3779,39 @@ function friendlyAuthError(e, mode) {
   if (code === "user_already_exists" || /already registered/i.test(msg)) return "That username is taken.";
   if (code === "invalid_credentials" || /invalid login/i.test(msg)) return "Wrong username or password.";
   if (code === "email_not_confirmed" || /not confirmed/i.test(msg)) return "Supabase is still asking for email confirmation. Turn off Confirm email in Authentication settings.";
-  if (code === "over_request_rate_limit" || e.status === 429) return "Too many tries, wait a minute and try again.";
+  if (code === "over_request_rate_limit" || code === "over_email_send_rate_limit" || e.status === 429) return "Too many tries, wait a minute and try again.";
+  if (code === "email_exists" || /email.*already/i.test(msg)) return "That email is already used by another account.";
+  if ((mode === "email" || mode === "reset") && (code === "email_address_invalid" || /invalid|address/i.test(msg))) return "That email address was rejected. Use a real inbox address.";
   if (code === "email_address_invalid" || /address .* is invalid/i.test(msg)) return "Supabase rejected the fake email domain. Set AUTH_EMAIL_DOMAIN in CFG to a domain that has MX records.";
   if (code === "weak_password") return msg || "Password is too weak.";
-  return msg || (mode === "signup" ? "Couldn't create the account." : "Couldn't log in.");
+  return msg || (mode === "signup" ? "Couldn't create the account."
+    : mode === "email" ? "Couldn't save that email address."
+    : mode === "reset" ? "Couldn't send the reset email."
+    : mode === "recover" ? "Couldn't save the new password."
+    : "Couldn't log in.");
 }
 function validUsername(value) { if (window.TriancleRust && window.TriancleRust.validUsername) { const ok = window.TriancleRust.validUsername(value); if (ok !== null) return ok; } return /^[A-Za-z0-9_]{3,20}$/.test(value); }
 async function submitAuth() {
   if (acct.busy) return;
+  if (acct.mode === "reset") return submitResetRequest();
+  if (acct.mode === "recover") return submitNewPassword();
   const sb = getSB();
   if (!sb) return authMsg("Supabase isn't set up yet. Put SUPABASE_URL and SUPABASE_ANON_KEY in CFG at the top of index.html.", true);
   const u = authUser.value.trim(), pw = authPass.value;
-  if (!validUsername(u)) return authMsg("Username: 3-20 letters, numbers or _", true);
+  const byEmail = acct.mode === "login" && u.includes("@");
+  if (byEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u)) return authMsg("Enter a valid email address.", true);
+  } else if (!validUsername(u)) return authMsg("Username: 3-20 letters, numbers or _", true);
   const passwordValid = window.TriancleRust && window.TriancleRust.passwordLengthValid ? window.TriancleRust.passwordLengthValid(pw.length) : null;
   if (passwordValid === false || (passwordValid === null && pw.length < 6)) return authMsg("Password must be at least 6 characters.", true);
   acct.busy = true; authGo.disabled = true;
   authMsg(acct.mode === "signup" ? "Creating account…" : "Logging in…");
   const rustEmail = window.TriancleRust && window.TriancleRust.loginEmail ? window.TriancleRust.loginEmail(u,CFG.AUTH_EMAIL_DOMAIN) : null;
-  let email = rustEmail === null ? u.toLowerCase() + "@" + CFG.AUTH_EMAIL_DOMAIN : rustEmail;
+  let email = byEmail ? u : (rustEmail === null ? u.toLowerCase() + "@" + CFG.AUTH_EMAIL_DOMAIN : rustEmail);
   try {
     if (acct.mode === "signup") {                                  // old usernames can't be taken by someone else
       try { const a = await sb.rpc("username_available", { p_username: u }); if (!a.error && a.data === false) { authMsg("That username is taken.", true); return; } } catch (_) {}
-    } else {                                                       // logging in uses your CURRENT username, even after you changed it
+    } else if (!byEmail) {                                         // logging in uses your CURRENT username, even after you changed it
       try { const r = await sb.rpc("login_email_for", { p_username: u }); if (!r.error && r.data) { if (r.data === "!") { authMsg("Wrong username or password.", true); return; } email = r.data; } } catch (_) {}
     }
     const res = acct.mode === "signup"
@@ -3788,8 +3826,67 @@ async function submitAuth() {
   } catch (_) { authMsg("Couldn't reach the server. Try again.", true); }
   finally { acct.busy = false; authGo.disabled = false; }
 }
+
+async function submitResetRequest() {
+  const sb = getSB(); if (!sb) return authMsg("Supabase isn't set up yet.", true);
+  const id = authUser.value.trim();
+  if (!id) return authMsg("Enter your username or recovery email.", true);
+  const isEmail = id.includes("@");
+  if (isEmail) { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)) return authMsg("Enter a valid email address.", true); }
+  else if (!validUsername(id)) return authMsg("Username: 3-20 letters, numbers or _", true);
+  acct.busy = true; authGo.disabled = true;
+  authMsg("Looking up your account…");
+  try {
+    let email = id;
+    if (!isEmail) {
+      const r = await sb.rpc("login_email_for", { p_username: id });
+      if (r.error) throw r.error;
+      if (!r.data || r.data === "!") { authMsg("No account with that username.", true); return; }
+      email = r.data;
+    }
+    if (String(email).toLowerCase().endsWith("@" + String(CFG.AUTH_EMAIL_DOMAIN).toLowerCase())) {
+      authMsg("That account doesn't have a recovery email yet. Log in, open Settings and add one — or ask the Owner to reset your password.", true);
+      return;
+    }
+    authMsg("Sending the reset link…");
+    const r = await sb.auth.resetPasswordForEmail(email, { redirectTo: authRedirectUrl() });
+    if (r.error) { authMsg(friendlyAuthError(r.error, "reset"), true); return; }
+    authMsg("Check " + email + " for the reset link. It can take a minute.");
+  } catch (e) { authMsg(String(e && e.message || "") || "Couldn't send the reset link. Try again.", true); }
+  finally { acct.busy = false; authGo.disabled = false; }
+}
+
+async function submitNewPassword() {
+  const sb = getSB(); if (!sb) return authMsg("Supabase isn't set up yet.", true);
+  const pw = authPass.value, again = authPass2.value;
+  if (pw.length < 6) return authMsg("Your new password needs at least 6 characters.", true);
+  if (pw.length > 72) return authMsg("Your new password is too long (72 characters max).", true);
+  if (pw !== again) return authMsg("The new passwords don't match.", true);
+  acct.busy = true; authGo.disabled = true;
+  authMsg("Saving your new password…");
+  try {
+    const r = await sb.auth.updateUser({ password: pw });
+    if (r.error) { authMsg(friendlyAuthError(r.error, "recover"), true); return; }
+    const user = (r.data && r.data.user) || acct.user;
+    if (!user) { authMsg("That reset link has expired. Send a new one.", true); return; }
+    authPass.value = ""; authPass2.value = "";
+    await onSignedIn(user);
+    closeAuth();
+    cleanRecoveryUrl();
+    routeStart(); loadAllGames(); appRunPendingJoin();
+  } catch (_) { authMsg("Couldn't save the new password. The link may have expired — send a new one.", true); }
+  finally { acct.busy = false; authGo.disabled = false; }
+}
 authGo.addEventListener("click", submitAuth);
-$("authLink").addEventListener("click", () => setAuthMode(acct.mode === "signup" ? "login" : "signup"));
+$("authLink").addEventListener("click", () => {
+  if (acct.mode === "reset" || acct.mode === "recover") setAuthMode("login");
+  else setAuthMode(acct.mode === "signup" ? "login" : "signup");
+});
+$("authForgot").addEventListener("click", () => {
+  setAuthMode("reset");
+  authUser.value = authUser.value.trim();
+  setTimeout(() => authUser.focus(), 0);
+});
 const signOutNow = () => logOut().then(() => location.reload(), () => location.reload());
 /* top-right account menu: your picture + name, opens Profile / Customize avatar / Settings / Sign out */
 function hdrAv() {                                                  // your picture (with whatever you wear) in the corner
@@ -3813,7 +3910,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") hMenuToggle(
 $("hLogin").addEventListener("click", () => location.reload());
 $("acctBtn").addEventListener("click", signOutNow);
 $("hAcct").addEventListener("click", signOutNow);
-for (const el of [authUser, authPass]) el.addEventListener("keydown", e => {
+for (const el of [authUser, authPass, authPass2]) el.addEventListener("keydown", e => {
   e.stopPropagation();
   if (e.key === "Enter") submitAuth();
 });
@@ -4755,7 +4852,11 @@ async function getBadges(ids) {
 const badgeList = id => { const badges = SOC.badges.get(id) || []; if (window.TriancleRust && window.TriancleRust.orderedBadges) { const result = window.TriancleRust.orderedBadges(badges,BADGE_ORDER); if (result) return result; } return badges.slice().sort((a, b) => BADGE_ORDER.indexOf(a) - BADGE_ORDER.indexOf(b)); };
 const smallBadges = id => badgeList(id).map(k => `<img alt="${BADGES[k]}" title="${BADGES[k]}" src="${BADGE_IMG[k]}">`).join("");
 const bigBadges = id => badgeList(id).map(k => `<span class="bdg" tabindex="0" data-name="${BADGES[k]}"><img alt="${BADGES[k]}" src="${BADGE_IMG[k]}"></span>`).join("");
-function isOwner() { const value = rustPermission("owner"); return value !== null ? value : !!(acct.user && (String(acct.user.email || "").toLowerCase() === "owen@" + String(CFG.AUTH_EMAIL_DOMAIN).toLowerCase() || badgeList(acct.user.id).includes("owner"))); }
+function isOwner() {
+  if (acct.user && String(acct.username || "").toLowerCase() === "owen") return true;
+  const value = rustPermission("owner");
+  return value !== null ? value : !!(acct.user && (String(acct.user.email || "").toLowerCase() === "owen@" + String(CFG.AUTH_EMAIL_DOMAIN).toLowerCase() || badgeList(acct.user.id).includes("owner")));
+}
 const pcard = (id, sub) => {
   const p = SOC.cache.get(id); if (!p) return "";
   const bd = smallBadges(id), meta = [sub].filter(Boolean).join(" · ");
@@ -5034,6 +5135,8 @@ async function renderSettings() {
   try { const h = await sb.from("username_history").select("old_username, changed_at").eq("user_id", me).order("changed_at", { ascending: false }); if (!h.error) old = h.data || []; } catch (_) {}
   await loadWallet();
   const bal = WAL.bal == null ? "?" : fmtT(WAL.bal);
+  const authEmail = (acct.user && acct.user.email) || "";
+  const recoveryEmail = authEmail.toLowerCase().endsWith("@" + String(CFG.AUTH_EMAIL_DOMAIN).toLowerCase()) ? "" : authEmail;
   body.innerHTML = `
     <h2 id="sTitle">Account settings</h2>
     <div class="box sBox">
@@ -5060,13 +5163,20 @@ async function renderSettings() {
       <div class="note sMsg" id="sPassMsg"></div>
     </div>
     <div class="box sBox">
+      <h4>Recovery email</h4>
+      <p class="muted">Optional. Add a real email so you can reset your password if you forget it. It is only used for password recovery and is not shown to other players.</p>
+      <div class="sRow"><input id="sEmail" type="email" maxlength="120" value="${esc(recoveryEmail)}" placeholder="you@example.com" autocomplete="email" spellcheck="false"><button class="btnP" id="sEmailSave" type="button">${recoveryEmail ? "Update email" : "Add email"}</button></div>
+      <div class="note sMsg" id="sEmailMsg">${recoveryEmail ? "Your account can receive password reset emails at this address." : "No recovery email yet — if you forget your password, only the Owner can reset it."}</div>
+    </div>
+    <div class="box sBox">
       <h4>Previous usernames</h4>
       <div id="sOld">${old.length ? old.map(o => `<div class="sOldRow"><b>@${esc(o.old_username)}</b><span class="muted">${esc(new Date(o.changed_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }))}</span></div>`).join("") : '<span class="muted">You haven\'t changed your username.</span>'}</div>
     </div>`;
-  for (const id of ["sDisp", "sUser", "sPassCur", "sPassNew", "sPassConfirm"]) $(id).addEventListener("keydown", e => e.stopPropagation());
+  for (const id of ["sDisp", "sUser", "sPassCur", "sPassNew", "sPassConfirm", "sEmail"]) $(id).addEventListener("keydown", e => e.stopPropagation());
   $("sDispSave").addEventListener("click", saveDisplayName);
   $("sUserSave").addEventListener("click", saveUsername);
   $("sPassSave").addEventListener("click", savePassword);
+  $("sEmailSave").addEventListener("click", saveEmail);
 }
 
 async function savePassword() {
@@ -5076,7 +5186,9 @@ async function savePassword() {
   if (next.length < 6) { msg.textContent = "Your new password needs at least 6 characters."; return; }
   if (next === current) { msg.textContent = "Choose a password different from your current one."; return; }
   if (next !== confirm) { msg.textContent = "The new passwords don't match."; return; }
-  const sb = getSB(), email = acct.user && acct.user.email;
+  const sb = getSB();
+  let email = "";
+  try { const who = await sb.auth.getUser(); email = (who && who.data && who.data.user && who.data.user.email) || (acct.user && acct.user.email) || ""; } catch (_) {}
   if (!sb || !email) { msg.textContent = "Can't change the password right now. Try logging in again."; return; }
   btn.disabled = true;
   msg.textContent = "Checking your current password…";
@@ -5093,6 +5205,31 @@ async function savePassword() {
     msg.textContent = m === "current" || /invalid|credentials/i.test(m)
       ? "That's not your current password."
       : "Couldn't change the password: " + m;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function saveEmail() {
+  const msg = $("sEmailMsg"), btn = $("sEmailSave"), v = $("sEmail").value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || v.length > 120) { msg.textContent = "Enter a valid email address."; return; }
+  const sb = getSB(); if (!sb || !acct.user) { msg.textContent = "Can't save the email right now. Try logging in again."; return; }
+  btn.disabled = true;
+  msg.textContent = "Saving…";
+  try {
+    const r = await sb.auth.updateUser({ email: v });
+    if (r.error) { msg.textContent = friendlyAuthError(r.error, "email"); return; }
+    const user = r.data && r.data.user;
+    if (user) acct.user = Object.assign({}, acct.user, user);
+    const changed = user && String(user.email || "").toLowerCase() === v;
+    if (changed) {
+      msg.textContent = "Recovery email saved. You can now reset your password by email.";
+      btn.textContent = "Update email";
+    } else {
+      msg.textContent = "Check " + v + " for a confirmation link. Your login stays the same until you confirm it.";
+    }
+  } catch (_) {
+    msg.textContent = "Couldn't save the email. Try again.";
   } finally {
     btn.disabled = false;
   }
@@ -5385,6 +5522,11 @@ async function renderPlayers(reset) {
 /* ---- owner page: give or remove badges (Supabase only allows the Owner to do this) ---- */
 const OW = { q: "", t: 0 };
 $("owSearch").addEventListener("keydown", e => e.stopPropagation());
+$("owList").addEventListener("keydown", e => {
+  if (!e.target.closest("[data-pw]")) return;
+  e.stopPropagation();
+  if (e.key === "Enter") { const b = e.target.closest("[data-owid]").querySelector("[data-pwreset]"); if (b) b.click(); }
+});
 $("owSearch").addEventListener("input", () => {
   clearTimeout(OW.t);
   OW.t = setTimeout(() => { OW.q = $("owSearch").value.trim().replace(/[^A-Za-z0-9_]/g, ""); renderOwner(); }, 250);
@@ -5396,6 +5538,7 @@ function ownerRow(id) {
     <div class="owTop"><img alt="" data-pid="${esc(id)}" src="${thumb(p.body_colors, "face", id)}"><b data-pid="${esc(id)}">${esc(p.username)}</b></div>
     <div class="owSec"><span class="owLab">Badges</span><div class="owBtns">${BADGE_ORDER.map(k => `<button type="button" class="owB${has.includes(k) ? " on" : ""}" data-bk="${k}"><img alt="" src="${BADGE_IMG[k]}">${BADGES[k]}</button>`).join("")}</div></div>
     <div class="owSec"><span class="owLab">Shapes</span><div class="owWallet"><input data-wallet-amount type="number" min="1" max="1000000000" step="1" value="1" aria-label="Amount"><button class="btnG" data-wallet="add" type="button">Add</button><button class="btnG" data-wallet="remove" type="button">Remove</button></div></div>
+    <div class="owSec"><span class="owLab">Password</span><div class="owWallet"><input data-pw type="text" maxlength="72" placeholder="New password" autocomplete="new-password" spellcheck="false" aria-label="New password"><button class="btnG" data-pwreset="1" type="button">Reset</button></div></div>
   </div>`;
 }
 async function renderOwner() {
@@ -5422,6 +5565,29 @@ async function renderOwner() {
   } catch (_) { msg.textContent = "Couldn't load badges. Run supabase_schema.sql in Supabase once."; }
 }
 $("owList").addEventListener("click", async e => {
+  const pwBtn = e.target.closest("[data-pwreset]");
+  if (pwBtn) {
+    if (!isOwner()) return;
+    const row = pwBtn.closest("[data-owid]"), input = row.querySelector("[data-pw]"), pw = input.value;
+    const who = SOC.cache.get(row.dataset.owid);
+    if (pw.length < 6 || pw.length > 72) { $("owMsg").textContent = "Password must be 6-72 characters."; return; }
+    if (!(await uiConfirm("Set a new password for @" + ((who && who.username) || "this player") + "? Send it to them privately.", "Reset"))) return;
+    pwBtn.disabled = true;
+    try {
+      const r = await getSB().rpc("owner_reset_password", { p_user: row.dataset.owid, p_password: pw });
+      if (r.error) throw r.error;
+      input.value = "";
+      $("owMsg").textContent = "Password reset. Send it to the player privately and ask them to change it in Settings.";
+    } catch (err) {
+      const m = String(err && err.message || "");
+      $("owMsg").textContent = /not_allowed/.test(m) ? "Only the Owner can reset passwords."
+        : /not_logged_in/.test(m) ? "Your session expired. Log in again."
+        : /invalid_password/.test(m) ? "Password must be 6-72 characters."
+        : /no_user/.test(m) ? "That account no longer exists."
+        : "Couldn't reset the password. Run supabase_recovery.sql in Supabase once.";
+    } finally { pwBtn.disabled = false; }
+    return;
+  }
   const moneyBtn = e.target.closest("[data-wallet]");
   if (moneyBtn) {
     if (!isOwner()) return;
@@ -6727,7 +6893,7 @@ const NOTIF = { rows: [], fresh: new Set(), freshPatch: new Set(), timer: 0 };
    Each one shows up as its own numbered notification. sections: New / Changed / Fixed / Removed. */
 const PATCHES = [
   { v: "1.9.5", date: "2026-11-26", title: "More UI objects, more scripting and accurate clothing templates", sections: [
-    ["New", ["UI objects: UICorner, UIStroke, UIGradient, UIPadding, UIListLayout, UIGridLayout, UIAspectRatioConstraint, UIScale and ImageButton", "Every page has its own link (#/games, #/shop, #/profile/...), so a refresh stays on the page and Back / Forward work", "More blocks: when key is pressed, when a variable crosses a value, repeat forever, wait until, random/maths/clamp variables, part position/size/rotation/destroy, teleport-to-part, gravity, forcefield and UI position tweening", "Change your password from Settings (current, new, confirm)", "New high-resolution shirt template; the torso cells line up with the front and the pants keep the original tan template"]],
+    ["New", ["UI objects: UICorner, UIStroke, UIGradient, UIPadding, UIListLayout, UIGridLayout, UIAspectRatioConstraint, UIScale and ImageButton", "Every page has its own link (#/games, #/shop, #/profile/...), so a refresh stays on the page and Back / Forward work", "More blocks: when key is pressed, when a variable crosses a value, repeat forever, wait until, random/maths/clamp variables, part position/size/rotation/destroy, teleport-to-part, gravity, forcefield and UI position tweening", "Change your password from Settings (current, new, confirm)", "Add an optional recovery email in Settings and use Forgot password? on the sign-in screen", "Sign in with your username or your recovery email", "The Owner can set a temporary password for any player from the Owner tab", "New high-resolution shirt template; the torso cells line up with the front and the pants keep the original tan template"]],
     ["Changed", ["The block palette is split into Parts and Player", "Walk speed, jump power and health can all be changed by script blocks", "Only Owners and chosen staff badges can edit Catalog items now; the Admin badge no longer gets that automatically (run supabase_owner_only.sql)"]],
     ["Fixed", ["Part textures now appear on the first Studio playtest instead of waiting for a restart", "Studio camera is E/Q only; Ctrl and Space no longer move it", "Trigger parts (CanCollide off) now fire Touched events", "Delete confirmations in the Owner panel were invisible, so games could not be deleted", "UI buttons could stop responding when a ticking script rebuilt the GUI"]]
   ] },
@@ -7124,14 +7290,37 @@ if (window.__PLAYTEST__ && typeof window.__playtestBoot === "function") {
   window.__playtestBoot();               // Triancle Studio playtest: the real game, no account / home / multiplayer
 } else {
 acctUI();
-(async function initAuth() {            // restore a saved login; without one you only ever see the login page
+(function initAuth() {                // restore a saved login; without one you only ever see the login page
   const sb = getSB();
-  try {
-    if (sb) await loadBadgeDefs();
-    if (sb) { const { data } = await sb.auth.getUser(); if (data && data.user) await onSignedIn(data.user); }
-  } catch (_) {}
-  document.body.classList.remove("boot");
-  if (acct.user) { loadAllGames(); routeStart(); appRunPendingJoin(); } else openAuth("login");
+  const recovering = recoveryInUrl();
+  const wantForgot = forgotRequested();
+  if (sb) sb.auth.onAuthStateChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY" && session && session.user) {
+      acct.user = session.user;
+      document.body.classList.remove("boot");
+      openAuth("recover");
+    }
+  });
+  (async function () {
+    try {
+      if (sb) await loadBadgeDefs();
+      if (sb) {
+        const { data } = await sb.auth.getUser();
+        if (data && data.user) {
+          if (recovering) acct.user = data.user;
+          else await onSignedIn(data.user);
+        }
+      }
+    } catch (_) {}
+    document.body.classList.remove("boot");
+    if (recovering) {
+      if (acct.user) openAuth("recover");
+      else { openAuth("reset"); authMsg("That reset link has expired. Send a new one.", true); }
+      return;
+    }
+    if (wantForgot) { openAuth("reset"); return; }
+    if (acct.user) { loadAllGames(); routeStart(); appRunPendingJoin(); } else openAuth("login");
+  })();
 })();
 
 loadAllGames();

@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Capriola&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=1.9.9">
+<link rel="stylesheet" href="css/style.css?v=1.10.0">
 </head>
 <body class="home boot">
 <canvas id="c"></canvas>
@@ -404,13 +404,15 @@
     <img id="authLogo" alt="Triancle" src="assets/img/logo.png">
     <div id="authForm">
       <h1 id="authTitle">Sign in</h1>
-      <label for="authUser">Username</label>
-      <input id="authUser" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false">
-      <label for="authPass">Password</label>
+      <label for="authUser" id="authUserLbl">Username</label>
+      <input id="authUser" maxlength="120" autocomplete="username" autocapitalize="off" spellcheck="false">
+      <label for="authPass" id="authPassLbl">Password</label>
       <input id="authPass" type="password" maxlength="72" autocomplete="current-password">
+      <label for="authPass2" id="authPass2Lbl" hidden>Confirm new password</label>
+      <input id="authPass2" type="password" maxlength="72" autocomplete="new-password" hidden>
       <div id="authMsg"></div>
       <button id="authGo" type="button">Sign in</button>
-      <div id="authSwap"><span id="authAsk">No account?</span> <a id="authLink">Create one</a></div>
+      <div id="authSwap"><span id="authAsk">No account?</span> <a id="authLink">Create one</a><a id="authForgot">Forgot password?</a></div>
     </div>
   </div>
 </div>
@@ -439,6 +441,6 @@
 <script src="js/core/config.js?v=1.9.0"></script>
 <script src="js/core/app-config.js?v=1.9.7"></script>
 <script src="js/core/rust-bridge.js?v=65"></script>
-<script src="js/game.bundle.js?v=1.9.9"></script>
+<script src="js/game.bundle.js?v=1.10.0"></script>
 </body>
 </html>

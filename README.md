@@ -201,17 +201,26 @@ The repo can build a brand-new Supabase project from scratch: run, in this order
 2. `supabase_publish.sql` - publishing fields (`description`, `max_players`, …). This file ends with
    `delete from custom_games;`; run it once, then delete that line so re-running the file doesn't wipe games.
 3. `supabase_clothing.sql` - clothing values for `ugc_items.attach` and PNG uploads.
+4. `supabase_recovery.sql` - `owner_reset_password()` and the `owner_actions` audit table. The Owner can then
+   set a temporary password for any account from the Owner tab.
 
 Then in **Authentication**: turn **Confirm email** off (the site signs up as
-`<username>@players.bounded.app`, so no confirmation mail can ever arrive), and set the Site URL.
-Put the project URL and publishable/anon key in `js/core/config.js`. Sign up on the site, then give
-yourself the badges in the SQL editor:
+`<username>@players.bounded.app`, so no confirmation mail can ever arrive), turn **Secure email change** off
+(so a real recovery email only needs confirming from the new address), and set the **Site URL** plus a redirect
+URL for the site (for example `https://your-site.example/`). Put the project URL and publishable/anon key in
+`js/core/config.js`. Sign up on the site, then give yourself the badges in the SQL editor:
 
 ```sql
 insert into badges (user_id, badge)
 select id, 'alpha' from player_profiles where username = 'YOUR_NAME';
 -- plus 'owner' and 'admin' for the Owner tab and the game/badge tools
 ```
+
+Players can add an optional **recovery email** in **Settings → Recovery email**. That lets them use
+**Forgot password?** on the login screen, and it also lets them sign in with their email instead of their
+username. Accounts that never add one keep working exactly as before; only the Owner can reset those.
+Password-reset mail is sent by **Supabase Auth**, so configure **Authentication → SMTP Settings** (Resend,
+SendGrid, your own SMTP) for reliable delivery; the built-in mailer is heavily rate-limited.
 
 ## Publishing to Triancle (Studio > File > Publish to Triancle)
 
@@ -268,7 +277,7 @@ Faces are Catalog items (`ugc_items.attach = 'Face'`) with a number in `face_met
 
 Run `supabase_account.sql` once in the Supabase SQL editor (check the wallet table names at the top first).
 
-- **Settings tab**: change your display name (free), your username (150 Shapes each time, charged inside Supabase by `change_username()`) or your **password** (enter the current password, then the new one twice; the app re-authenticates with Supabase first). Old usernames are kept in `username_history` and shown on the player's profile. Nobody can take an old username, and you log in with your current one (`login_email_for()`).
+- **Settings tab**: change your display name (free), your username (150 Shapes each time, charged inside Supabase by `change_username()`), your **password** (enter the current password, then the new one twice; the app re-authenticates with Supabase first) or an optional **recovery email** (used by **Forgot password?** and for signing in with your email). Old usernames are kept in `username_history` and shown on the player's profile. Nobody can take an old username, and you log in with your current one (`login_email_for()`). The **Owner** can set a temporary password for any account from **Owner tab > player row > Password > Reset** (run `supabase_recovery.sql` once).
 - **Building tools per game**: Owner tab > each game > *Building tools*: Everyone / Admins & Owner only / Off. Stored in `game_settings.btools`; checked in `js/game/btools.js` (`canBuild()`).
 
 
