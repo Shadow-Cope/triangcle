@@ -7,8 +7,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="icon" href="assets/img/app-icon.png">
-<link rel="stylesheet" href="css/studio.css?v=1.10.0">
+<link rel="icon" href="assets/img/app-icon.png?v=1.17.5">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="css/studio.css?v=1.17.5-controls1">
 </head>
 <body class="stMenuBody">
 
@@ -16,7 +17,7 @@
 <div id="stAuth" class="stAuth">
   <div class="stAuthInner">
     <div class="stAuthBrand">
-      <img src="assets/img/app-icon.png" alt="">
+      <img src="assets/img/app-icon.png?v=1.17.5" alt="">
       <span>Triancle <b>Studio</b></span>
     </div>
 
@@ -56,7 +57,7 @@
 <div id="stMenu" class="rsApp" hidden>
   <aside class="rsSide" id="stSide">
     <div class="rsBrand">
-      <img src="assets/img/app-icon.png" alt="">
+      <img src="assets/img/app-icon.png?v=1.17.5" alt="">
       <span>Triancle <b>Studio</b></span>
     </div>
 
@@ -95,6 +96,10 @@
         <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
         Templates
       </button>
+      <a class="rsNavItem" href="studio-docs.html" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 7h8M8 11h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        Documentation
+      </a>
     </nav>
 
     <div class="rsSideFoot">
@@ -205,7 +210,7 @@
 <div id="stEditor" hidden>
   <div class="rsEditor">
     <header class="rsMenubar">
-      <img class="rsMenuLogo" src="assets/img/app-icon.png" alt="">
+      <img class="rsMenuLogo" src="assets/img/app-icon.png?v=1.17.5" alt="">
       <div class="rsMenus">
         <button type="button" data-menu="file">File</button>
         <button type="button" data-menu="edit">Edit</button>
@@ -217,7 +222,21 @@
         <input id="stName" type="text" maxlength="40" spellcheck="false" aria-label="Game name">
         <span id="stDocState">Saved</span>
       </div>
-      <div class="rsMenuRight"><span class="rsAvatar sm" title="Local Studio">T</span></div>
+      <div class="rsMenuRight">
+        <button class="rsTeamBtn" id="stCommunity" type="button" title="Community plugins" aria-haspopup="dialog" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM4 7l3-3h10l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 12h6M9 16h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Community</span>
+        </button>
+        <a class="rsTeamBtn" href="studio-docs.html" target="_blank" rel="noopener" title="Studio documentation">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 7h8M8 11h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Docs</span>
+        </a>
+        <button class="rsTeamBtn" id="stTeam" type="button" aria-haspopup="dialog" aria-expanded="false" title="Team Create">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16 5.5a3 3 0 0 1 0 5.6M17.5 19a5.5 5.5 0 0 0-2.2-4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Team</span><i id="stTeamDot" hidden></i>
+        </button>
+        <span class="rsAvatar sm" id="stMenuAvatar" title="Local Studio">T</span>
+      </div>
 
       <div class="rsDrop" id="stDropFile" hidden>
         <button type="button" data-act="save">Save<span>Ctrl+S</span></button>
@@ -237,6 +256,8 @@
       <div class="rsDrop" id="stDropView" hidden>
         <button type="button" data-act="toggleExplorer">Explorer</button>
         <button type="button" data-act="toggleProps">Properties</button>
+        <button type="button" data-act="toggleCommunity">Community</button>
+        <button type="button" data-act="toggleUiPreview" id="stViewUiPreview">✓ UI preview</button>
         <div class="rsDropSep"></div>
         <button type="button" data-act="resetCamera">Reset camera</button>
         <button type="button" data-act="resetLayout">Reset panel layout</button>
@@ -248,6 +269,7 @@
         <button type="button" data-act="stop">Stop<span>Esc</span></button>
       </div>
       <div class="rsDrop" id="stDropHelp" hidden>
+        <button type="button" data-act="docs">Studio documentation</button>
         <button type="button" data-act="controls">Camera controls</button>
         <button type="button" data-act="about">About Triancle Studio</button>
       </div>
@@ -331,6 +353,10 @@
         </div>
         <div class="rsSeparator"></div>
         <div class="rsGroup">
+          <button class="rsTool" type="button" id="stToolCommunity" title="Community plugins">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l3-3h10l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 12h6M9 16h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span>Community</span>
+          </button>
           <button class="rsTool" type="button" id="stToolSave" title="Save game (Ctrl+S)">
             <svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 3v6h7V3M8 21v-7h8v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
             <span>Save</span>
@@ -341,13 +367,44 @@
           </button>
         </div>
       </div>
+      <div class="rsRibbonBody rsPluginRibbon" id="stRibbonPlugins" hidden>
+        <div class="rsPluginTools" id="stPluginTools"></div>
+        <div class="rsPluginEmpty" id="stPluginEmpty">No plugin buttons. Open Community to install or create a plugin.</div>
+      </div>
       <div class="rsRibbonBody rsRibbonSoon" id="stRibbonSoon" hidden>These tools will be added in a later version of Studio.</div>
     </div>
 
     <div class="rsWork">
+      <aside class="stCommunityDock" id="stCommunityDock" hidden aria-label="Community plugins">
+        <header class="stCommunityDockHead">
+          <div class="stCommunityTitle">
+            <span class="stCommunityMark">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l3-3h10l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 12h6M9 16h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </span>
+            <div><b>Community</b><small>Studio plugins</small></div>
+          </div>
+          <button type="button" class="stCommunityClose" id="stCommunityClose" aria-label="Close Community">&times;</button>
+        </header>
+        <nav class="stCommunityDockTabs" id="stCommunityNav">
+          <button type="button" data-ctab="browse" class="on">Browse</button>
+          <button type="button" data-ctab="installed">Installed <span id="stInstalledCount">0</span></button>
+          <button type="button" data-ctab="published">Mine</button>
+        </nav>
+        <div class="stCommunityBody" id="stCommunityBody"></div>
+        <div class="stCommunityStatus" id="stCommunityStatus" hidden></div>
+      </aside>
       <div class="rsViewport" id="stViewport">
         <canvas id="stCanvas"></canvas>
         <div class="stGuiLayer" id="stGuiLayer" hidden></div>
+        <div class="stDeviceBar" id="stDeviceBar" hidden>
+          <span class="stDeviceName">UI preview</span>
+          <button type="button" data-device="desktop" class="on">Desktop</button>
+          <button type="button" data-device="tablet">Tablet</button>
+          <button type="button" data-device="phone">Phone</button>
+          <button type="button" data-device="auto">Full</button>
+          <button type="button" id="stUiSnap" class="on" aria-pressed="true" title="Snap to alignment guides. Hold Alt to move freely.">Snap</button>
+          <button type="button" class="stDeviceHide" id="stDeviceHide" title="Hide UI preview" aria-label="Hide UI preview">×</button>
+        </div>
         <div class="stInsertMenu" id="stInsertMenu" hidden></div>
         <div class="stContextMenu" id="stContextMenu" hidden></div>
         <div class="rsAxis" title="World orientation">
@@ -395,16 +452,43 @@
   <header class="stScriptTop">
     <span id="stScriptClass" class="stScriptBadge isServer">Script</span>
     <input id="stScriptName" class="stScriptName" type="text" maxlength="40" spellcheck="false" aria-label="Script name">
-    <span class="stScriptHint">Drag blocks into the stack &middot; drop them on Delete to remove &middot; Del removes the selected block &middot; Esc closes</span>
+    <div class="stModeToggle" id="stScriptMode" role="group" aria-label="Script type">
+      <button type="button" data-smode="blocks" class="on">Blocks</button>
+      <button type="button" data-smode="code">Code</button>
+    </div>
+    <span class="stScriptHint" id="stScriptHint">Drag blocks into the stack &middot; right-click a block for copy/paste &middot; Del removes the selected block &middot; Esc closes</span>
     <button type="button" class="rsBtn" id="stScriptClose">Close</button>
   </header>
-  <div class="stScriptMain">
+  <div class="stScriptTools" id="stScriptTools">
+    <button type="button" class="rsBtn" id="stBlkCopy" title="Copy block (Ctrl+C)">Copy</button>
+    <button type="button" class="rsBtn" id="stBlkCut" title="Cut block (Ctrl+X)">Cut</button>
+    <button type="button" class="rsBtn" id="stBlkPaste" title="Paste after the selected block (Ctrl+V)">Paste</button>
+    <button type="button" class="rsBtn" id="stBlkDup" title="Duplicate block (Ctrl+D)">Duplicate</button>
+    <span class="stToolSep"></span>
+    <button type="button" class="rsBtn" id="stBlkUp" title="Move block up (Alt+Up)">↑</button>
+    <button type="button" class="rsBtn" id="stBlkDown" title="Move block down (Alt+Down)">↓</button>
+    <button type="button" class="rsBtn" id="stBlkDel" title="Delete block (Del)">Delete</button>
+    <span class="stToolHint">Tip: click a block, then use ↑/↓ to move it without dragging.</span>
+  </div>
+  <div class="stScriptMain" id="stScriptMain">
     <aside class="stPalette" id="stPalette"></aside>
     <div class="stScriptCanvas">
       <div class="stScriptStackRoot" id="stScriptStack" tabindex="0"></div>
     </div>
   </div>
+  <div class="stCodeMain" id="stCodeMain" hidden>
+    <div class="stCodeWrap">
+      <textarea id="stCodeText" class="stCodeText" spellcheck="false" wrap="off"></textarea>
+    </div>
+    <div class="stCodeFoot">
+      <button type="button" class="rsBtn rsBtnPrimary" id="stCodeRun">Run in Play</button>
+      <span class="stCodeHint">Luau</span>
+    </div>
+  </div>
 </div>
+
+<!-- ============================ COMMUNITY TOAST ============================ -->
+<div id="stCommunityToast" class="stCommunityToast" hidden></div>
 
 <!-- ============================ DIALOGS ============================ -->
 <div id="stDialog" class="rsModal" hidden>
@@ -420,15 +504,35 @@
 
 <div id="stLoading" hidden>Loading baseplate&hellip;</div>
 
+<aside id="stTeamPanel" class="stTeamPanel" hidden aria-label="Team Create">
+  <header class="stTeamHead">
+    <div><b>Team Create</b><small id="stTeamSub">Work on this game with friends</small></div>
+    <button type="button" class="stTeamClose" id="stTeamClose" aria-label="Close Team Create">&times;</button>
+  </header>
+  <div class="stTeamBody" id="stTeamBody"></div>
+</aside>
+<div id="stTeamToast" class="stTeamToast" hidden></div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0"></script>
 <script src="js/core/config.js"></script>
-<script src="js/studio/store.js"></script>
-<script src="js/studio/ui.js?v=1.10.0"></script>
+<script src="js/core/image-assets.js?v=1"></script>
+<script src="js/core/ui-scaling.js?v=2"></script>
+<script src="js/studio/store.js?v=drafts1"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/lua/lua.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
+<script src="js/studio/ui.js?v=1.17.5"></script>
 <script src="js/studio/showcase.js"></script>
-<script src="js/studio/play.js"></script>
-<script src="js/studio/editor.js?v=1.10.0"></script>
-<script src="js/studio/menu.js"></script>
-<script src="js/studio/auth.js"></script>
+<script src="js/studio/play.js?v=create1"></script>
+<script src="js/core/textures.js?v=1.17.5"></script>
+<script src="js/studio/editor.js?v=1.17.5-childscale2"></script>
+<script src="js/studio/menu.js?v=drafts1"></script>
+<script src="js/studio/team.js?v=1.17.5"></script>
+<script src="js/studio/quick-ui.js?v=1.17.5-images1"></script>
+<script src="js/studio/plugins.js?v=1.17.5"></script>
+<script src="js/studio/auth.js?v=1.17.5-drafts1"></script>
 </body>
 </html>

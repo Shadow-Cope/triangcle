@@ -87,7 +87,7 @@ function appPromptEl() {
   let el = document.getElementById("appPrompt"); if (el) return el;
   el = document.createElement("div"); el.id = "appPrompt"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "apTitle");
   el.innerHTML = '<div class="apCard"><button class="apX" type="button" aria-label="Close">&times;</button>'
-    + '<img class="apIcon" alt="" src="assets/img/app-icon.png">'
+    + '<img class="apIcon" alt="" src="assets/img/app-icon.png?v=1.17.2">'
     + '<h2 id="apTitle">Play in the <img class="apName" alt="Triancle" src="assets/img/logo.png"> app</h2><p id="apText"></p><div id="apStatus"></div>'
     + '<div class="apBtns"><a id="apDl" class="apP"></a><button id="apOpen" class="apG" type="button">Open Triancle</button></div>'
     + '<div class="apMore"><a id="apDl2"></a><a href="download.html">All downloads</a></div></div>';
@@ -163,7 +163,8 @@ window.addEventListener("resize", resize);
 resize();
 
 /* ---- lighting ---- */
-scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x77777f, 0.75));
+const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x77777f, 0.75);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff3dd, 0.7);
 const SUN_DIR = new THREE.Vector3(0.45, 0.8, 0.35).normalize();
 sun.castShadow = true;
@@ -451,12 +452,15 @@ function addWedgeCollision(sx, sy, sz, x, y, z, R, corner) {
           material, texture, name, anchored]
    shape: 0 ball, 1 block, 2 cylinder, 3 wedge, 4 corner wedge
    material: Plastic / Smooth Plastic / Metal / Neon / Glass
-   texture: Studs / Inlet / Smooth (blocks only) */
+   texture: Studs / Inlet / Smooth / Brick / Cracked Glass / Dirt / Grass / Wood / Sand / Marble / Metal */
 const PART_MESHES = new Map();   // part name -> mesh, for block scripts
 const PART_SOLIDS = new Map();   // part name -> collision boxes, so moved parts still collide
 const PART_TOUCH = new Map();    // part name -> boxes for Touched, even when CanCollide is off
 const PART_INFO = new Map();     // part name -> { size, base, scale0, shape }
 const PART_COLLIDE = new Set();  // part names whose collision is currently on
+const SURFACE_TEXTURES = new Set(window.TriancleTextures ? TriancleTextures.modes : []);
+const ALL_TEXTURES = new Set(["Studs", "Inlet", "Smooth", ...SURFACE_TEXTURES]);
+const TOP_ONLY_TEXTURES = new Set(["Studs", "Inlet"]);
 function buildMapWorld(map) {
   SPAWN.set(map.spawn[0], map.spawn[1], map.spawn[2]);
   let half = 0;                                                         // camera stays above the ground only where there is a big ground part
@@ -470,9 +474,14 @@ function buildMapWorld(map) {
   const texC = new Map(), matC = new Map(), geoC = new Map();
   const presetOf = name => MAT_PRESETS[name] || MAT_PRESETS.Plastic;
   const opacityOf = (preset, tr) => Math.max(0.02, Math.min(1, (preset.glass ? 0.55 : 1) * (1 - (tr || 0))));
-  const tex = (css, rx, rz, img) => {
-    const k = css + "|" + rx.toFixed(2) + "|" + rz.toFixed(2) + "|" + (img === IMG_INLET ? "i" : "s");
-    let t = texC.get(k); if (!t) { t = studTexture(css, [rx, rz], img); texC.set(k, t); }
+  const tex = (css, rx, rz, mode) => {
+    const k = css + "|" + rx.toFixed(2) + "|" + rz.toFixed(2) + "|" + mode;
+    let t = texC.get(k);
+    if (!t) {
+      if (mode === "Studs" || mode === "Inlet") t = studTexture(css, [rx, rz], mode === "Inlet" ? IMG_INLET : IMG_STUD);
+      else t = window.TriancleTextures ? TriancleTextures.make(mode, css, rx, rz) : studTexture(css, [rx, rz], IMG_STUD);
+      texC.set(k, t);
+    }
     return t;
   };
   const mat = (hex, tr, name) => {
@@ -486,12 +495,12 @@ function buildMapWorld(map) {
     }
     return m;
   };
-  const texMat = (css, tr, name, rx, rz, img) => {                       // studded face: material + stud/inlet texture
+  const texMat = (css, tr, name, rx, rz, mode) => {                    // textured face: material + shared surface texture
     const preset = presetOf(name), opacity = opacityOf(preset, tr);
-    const key = "t|" + css + "|" + name + "|" + opacity.toFixed(3) + "|" + rx.toFixed(2) + "|" + rz.toFixed(2) + "|" + (img === IMG_INLET ? "i" : "s");
+    const key = "t|" + css + "|" + name + "|" + opacity.toFixed(3) + "|" + rx.toFixed(2) + "|" + rz.toFixed(2) + "|" + mode;
     let m = matC.get(key);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ map: tex(css, rx, rz, img), color: 0xffffff, roughness: preset.roughness, metalness: preset.metalness, transparent: opacity < 1, opacity, depthWrite: opacity > 0.55 });
+      m = new THREE.MeshStandardMaterial({ map: tex(css, rx, rz, mode), color: 0xffffff, roughness: preset.roughness, metalness: preset.metalness, transparent: opacity < 1, opacity, depthWrite: opacity > 0.55 });
       matC.set(key, m);
     }
     return m;
@@ -503,24 +512,30 @@ function buildMapWorld(map) {
     const hex = (row[7] | 0) & 0xffffff, tr = Math.max(0, Math.min(1, +row[8] || 0)), col = !(row[9] === 0 || row[9] === false);
     const shape = [0, 1, 2, 3, 4].includes(row[10]) ? row[10] : 1;
     const matName = typeof row[11] === "string" && MAT_PRESETS[row[11]] ? row[11] : "Plastic";
-    const texMode = row[12] === "Smooth" || row[12] === "Inlet" ? row[12] : "Studs";
+    const texMode = ALL_TEXTURES.has(row[12]) ? row[12] : "Studs";
+    const topOnlyTex = TOP_ONLY_TEXTURES.has(texMode);
     const css = "#" + hex.toString(16).padStart(6, "0");
     const preset = presetOf(matName);
     let m;
     if (shape === 1) {
       const gk = "b" + sx + "|" + sy + "|" + sz;
       let g = geoC.get(gk); if (!g) { g = new THREE.BoxGeometry(sx, sy, sz); geoC.set(gk, g); }
-      const side = mat(hex, tr, matName);
+      let side = mat(hex, tr, matName);
+      if (texMode !== "Smooth" && !topOnlyTex) side = texMat(css, tr, matName, Math.max(1, Math.round((sx + sz) / 4)), Math.max(1, Math.round(sy / 2)), texMode);
       if (texMode === "Smooth") m = new THREE.Mesh(g, side);
       else {
-        const top = texMat(css, tr, matName, sx, sz, texMode === "Inlet" ? IMG_INLET : IMG_STUD);
-        const bot = texMat(css, tr, matName, sx, sz, IMG_INLET);
+        const trx = topOnlyTex ? sx : Math.max(1, Math.round(sx / 2));
+        const trz = topOnlyTex ? sz : Math.max(1, Math.round(sz / 2));
+        const top = texMat(css, tr, matName, trx, trz, texMode);
+        const bot = texMat(css, tr, matName, trx, trz, texMode === "Studs" ? "Inlet" : texMode);
         m = new THREE.Mesh(g, [side, side, top, bot, side, side]);
       }
     } else {
       const gk = "s" + shape;
       let g = geoC.get(gk); if (!g) { g = shapeGeometry(shape); geoC.set(gk, g); }
-      m = new THREE.Mesh(g, mat(hex, tr, matName));
+      let sm = mat(hex, tr, matName);
+      if (texMode !== "Smooth" && !topOnlyTex) sm = texMat(css, tr, matName, Math.max(1, Math.round((sx + sz) / 4)), Math.max(1, Math.round(sy / 2)), texMode);
+      m = new THREE.Mesh(g, sm);
       m.scale.set(sx, sy, sz);
     }
     m.position.set(x, y, z);
@@ -552,12 +567,136 @@ function buildMapWorld(map) {
 }
 
 /* =====================================================================
+   Light objects (PointLight / SpotLight / SurfaceLight) attached to parts
+   ===================================================================== */
+const RUNTIME_LIGHTS = [];
+function runtimeLightColor(value) {
+  const s = String(value || "").trim();
+  return new THREE.Color(/^#[0-9a-f]{6}$/i.test(s) ? s : "#ffffff");
+}
+function runtimeLightHalf(partName) {
+  const info = PART_INFO.get(partName);
+  if (info && info.shape === 1) return [info.size[0] / 2, info.size[1] / 2, info.size[2] / 2];
+  return [0.5, 0.5, 0.5];
+}
+function runtimeLightFace(face) {
+  const v = new THREE.Vector3(0, 0, 1);
+  if (face === "Back") v.set(0, 0, -1);
+  else if (face === "Left") v.set(-1, 0, 0);
+  else if (face === "Right") v.set(1, 0, 0);
+  else if (face === "Top") v.set(0, 1, 0);
+  else if (face === "Bottom") v.set(0, -1, 0);
+  return v;
+}
+function buildRuntimeLight(data) {
+  const mesh = PART_MESHES.get(String(data.part || ""));
+  if (!mesh) return null;
+  const half = runtimeLightHalf(String(data.part || ""));
+  const face = runtimeLightFace(data.face);
+  const color = runtimeLightColor(data.color);
+  const brightness = Math.max(0, Math.min(50, Number(data.brightness) || 0));
+  const range = Math.max(0.5, Math.min(2000, Number(data.range) || 12));
+  let obj;
+  if (data.class === "SpotLight") {
+    const angle = Math.max(5, Math.min(175, Number(data.angle) || 90)) * Math.PI / 360;
+    obj = new THREE.SpotLight(color, brightness, range, angle, 0.35, 1.1);
+    obj.position.set(face.x * half[0], face.y * half[1], face.z * half[2]);
+    obj.target.position.copy(obj.position).addScaledVector(face, 2);
+    mesh.add(obj.target);
+  } else if (data.class === "SurfaceLight") {
+    obj = new THREE.PointLight(color, brightness * 0.8, range, 1.1);
+    obj.position.set(face.x * half[0], face.y * half[1], face.z * half[2]);
+  } else {
+    obj = new THREE.PointLight(color, brightness, range, 1.1);
+    obj.position.set(0, half[1], 0);
+  }
+  obj.visible = data.enabled !== false;
+  obj.castShadow = !!data.shadows;
+  if (obj.castShadow) {
+    obj.shadow.mapSize.set(512, 512);
+    obj.shadow.bias = -0.002;
+  }
+  obj.userData.triancleLight = data;
+  mesh.add(obj);
+  return obj;
+}
+function disposeRuntimeLight(obj) {
+  if (!obj) return;
+  if (obj.target && obj.target.parent) obj.target.parent.remove(obj.target);
+  if (obj.parent) obj.parent.remove(obj);
+  if (obj.dispose) obj.dispose();
+}
+function setupRuntimeLights(list) {
+  while (RUNTIME_LIGHTS.length) disposeRuntimeLight(RUNTIME_LIGHTS.pop());
+  for (const data of list || []) {
+    const obj = buildRuntimeLight(data);
+    if (obj) RUNTIME_LIGHTS.push(obj);
+  }
+}
+function refreshRuntimeLight(data) {
+  for (let i = RUNTIME_LIGHTS.length - 1; i >= 0; i--) {
+    const obj = RUNTIME_LIGHTS[i];
+    if (obj.userData.triancleLight !== data) continue;
+    disposeRuntimeLight(obj);
+    RUNTIME_LIGHTS.splice(i, 1);
+  }
+  if (data.enabled !== false) {
+    const obj = buildRuntimeLight(data);
+    if (obj) RUNTIME_LIGHTS.push(obj);
+  }
+}
+function addRuntimeLight(partName, cls, color, brightness, range, face, angle) {
+  const data = {
+    id: "rt" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    class: ["PointLight", "SpotLight", "SurfaceLight"].includes(cls) ? cls : "PointLight",
+    part: String(partName || ""), color: String(color || "#ffffff"),
+    brightness: Number(brightness) || 2, range: Number(range) || 20,
+    face: face || "Top", angle: Number(angle) || 90, enabled: true, shadows: false,
+  };
+  const map = guiLayerMap || {};
+  if (!Array.isArray(map.lights)) map.lights = [];
+  map.lights.push(data);
+  const obj = buildRuntimeLight(data);
+  if (obj) RUNTIME_LIGHTS.push(obj);
+  return data;
+}
+function removeRuntimeLights(partName) {
+  const map = guiLayerMap || {};
+  const wanted = String(partName || "").toLowerCase();
+  const matches = l => String(l.part || "").toLowerCase() === wanted || String(l.id || "").toLowerCase() === wanted;
+  if (Array.isArray(map.lights)) map.lights = map.lights.filter(l => !matches(l));
+  for (let i = RUNTIME_LIGHTS.length - 1; i >= 0; i--) {
+    const obj = RUNTIME_LIGHTS[i];
+    const data = obj.userData.triancleLight || {};
+    if (String(data.part || "").toLowerCase() !== wanted && String(data.id || "").toLowerCase() !== wanted) continue;
+    disposeRuntimeLight(obj);
+    RUNTIME_LIGHTS.splice(i, 1);
+  }
+}
+function setRuntimeLightProp(partName, prop, value) {
+  const map = guiLayerMap || {};
+  const wanted = String(partName || "").toLowerCase();
+  for (const data of map.lights || []) {
+    if (String(data.part || "").toLowerCase() !== wanted && String(data.id || "").toLowerCase() !== wanted) continue;
+    if (prop === "Enabled") data.enabled = !/^(false|0|no|off|)$/i.test(String(value));
+    else if (prop === "Shadows") data.shadows = !/^(false|0|no|off|)$/i.test(String(value));
+    else if (prop === "Brightness") data.brightness = Math.max(0, Math.min(50, Number(value) || 0));
+    else if (prop === "Range") data.range = Math.max(0.5, Math.min(2000, Number(value) || 12));
+    else if (prop === "Angle") data.angle = Math.max(5, Math.min(175, Number(value) || 90));
+    else if (prop === "Color") data.color = String(value || "#ffffff");
+    else if (prop === "Face") data.face = String(value || "Top");
+    refreshRuntimeLight(data);
+  }
+}
+
+/* =====================================================================
    StarterGUI runtime: draws the ScreenGui tree saved by Triancle Studio
    (map.gui) over the game canvas. Same rules as the editor preview:
    UDim2 scale/offset, anchor points, colours, text and z-order. There is
    no scripting yet, so nothing here captures clicks.
    ===================================================================== */
 let guiLayerEl = null, guiLayerMap = null, guiResizeTimer = 0;
+const GUI_DESIGN_W = 1920, GUI_DESIGN_H = 1080;
 
 function guiNum(v, fallback) { const n = parseFloat(v); return Number.isFinite(n) ? n : (fallback || 0); }
 function guiPx(udim, total) { return Array.isArray(udim) ? guiNum(udim[0]) * total + guiNum(udim[1]) : 0; }
@@ -574,8 +713,7 @@ function guiFontFamily(font) {
   return '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
 }
 function guiSafeImage(url) {
-  const value = String(url || "").trim();
-  return /^(https?:\/\/|data:image\/)/i.test(value) ? value : "";
+  return ImageAssets.source(url);
 }
 
 function setGuiText(el, text) {
@@ -701,6 +839,29 @@ function styleGuiElement(el, node, parentW, parentH) {
       el.style.webkitTextStroke = "1px " + guiRgba(p.TextStrokeColor3, p.TextStrokeTransparency);
     }
   }
+  if (node.class === "TextBox") {
+    let input = el.querySelector("[data-guiinput]");
+    if (!input) {
+      input = document.createElement("input");
+      input.type = "text";
+      input.dataset.guiinput = "1";
+      input.autocomplete = "off";
+      input.style.cssText = "position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;padding:0 9px;border:0;outline:none;background:transparent;pointer-events:auto;";
+      input.addEventListener("focus", () => { if (node.props.ClearTextOnFocus) input.value = ""; });
+      el.appendChild(input);
+    }
+    input.value = String(p.Text == null ? "" : p.Text);
+    input.placeholder = String(p.PlaceholderText == null ? "" : p.PlaceholderText);
+    input.style.color = guiRgba(p.TextColor3, p.TextTransparency);
+    input.style.fontFamily = guiFontFamily(p.Font);
+    const sample = String(p.Text || p.PlaceholderText || "");
+    input.style.fontSize = (p.TextScaled
+      ? Math.max(4, Math.min(height * 0.6, width / Math.max(1, sample.length * 0.52)))
+      : Math.max(1, guiNum(p.TextSize, 14))) + "px";
+    input.style.textAlign = p.TextXAlignment === "Left" ? "left" : p.TextXAlignment === "Right" ? "right" : "center";
+    input.style.caretColor = guiRgba(p.TextColor3, 0);
+    input.style.pointerEvents = "auto";
+  }
   if (node.class === "ImageLabel" || node.class === "ImageButton") {
     const src = guiSafeImage(p.Image);
     let img = el.querySelector('[data-guiimg]');
@@ -740,10 +901,33 @@ function buildGuiElement(node, parentW, parentH) {
     screen.dataset.name = node.name || "";
     screen.dataset.gid = node.id;
     const size = styleGuiElement(screen, node, parentW, parentH);
+    const mode = node.props.AutoScale || "Fit";
+    if (mode === "Off") {
+      for (const kid of node.children || []) {
+        if (isUIModifierNode(kid)) continue;
+        const el = buildGuiElement(kid, parentW, size.height);
+        if (el) screen.appendChild(el);
+      }
+      return screen;
+    }
+    const inset = node.props.IgnoreGuiInset ? 0 : 36;
+    const availH = Math.max(1, parentH - inset);
+    const scale = mode === "Fill"
+      ? Math.max(parentW / GUI_DESIGN_W, availH / GUI_DESIGN_H)
+      : Math.min(parentW / GUI_DESIGN_W, availH / GUI_DESIGN_H);
+    screen.style.top = inset + "px";
+    screen.style.height = availH + "px";
+    screen.style.overflow = "hidden";
+    const inner = document.createElement("div");
+    inner.className = "ggAuto";
+    inner.style.cssText = "position:absolute;left:" + ((parentW - GUI_DESIGN_W * scale) / 2) + "px;top:" +
+      ((availH - GUI_DESIGN_H * scale) / 2) + "px;width:" + GUI_DESIGN_W + "px;height:" + GUI_DESIGN_H +
+      "px;transform-origin:0 0;transform:scale(" + scale.toFixed(5) + ");pointer-events:none;";
+    screen.appendChild(inner);
     for (const kid of node.children || []) {
       if (isUIModifierNode(kid)) continue;
-      const el = buildGuiElement(kid, parentW, size.height);
-      if (el) screen.appendChild(el);
+      const el = buildGuiElement(kid, GUI_DESIGN_W, GUI_DESIGN_H);
+      if (el) inner.appendChild(el);
     }
     return screen;
   }
@@ -753,7 +937,9 @@ function buildGuiElement(node, parentW, parentH) {
   el.dataset.name = node.name || "";
   el.dataset.gid = node.id;
   const size = styleGuiElement(el, node, parentW, parentH);
+  const childReference = TriancleUIScaling.reference(node, size.width, size.height);
   let host = el, childW = size.width, childH = size.height;
+  let referenceW = childReference ? childReference[0] : size.width, referenceH = childReference ? childReference[1] : size.height;
   if (node.class === "ScrollingFrame") {
     el.style.overflow = "hidden";
     const p = node.props;
@@ -764,17 +950,24 @@ function buildGuiElement(node, parentW, parentH) {
     scroller.style.overflowX = dir === "Y" ? "hidden" : "auto";
     const canvas = document.createElement("div");
     canvas.className = "ggScrollCanvas";
-    const cw = Math.max(size.width, Math.max(1, guiPx(p.CanvasSize || [0,0,0,0], size.width)));
-    const ch = Math.max(size.height, Math.max(1, guiPx((p.CanvasSize || [0,0,0,0]).slice(2), size.height)));
-    canvas.style.width = cw + "px";
-    canvas.style.height = ch + "px";
+    const fit = childReference ? TriancleUIScaling.transform(node, referenceW, referenceH, size.width, size.height, false) : { scaleX: 1, scaleY: 1 };
+    const sx = fit.scaleX, sy = fit.scaleY;
+    const cw = Math.max(referenceW, Math.max(1, guiPx(p.CanvasSize || [0,0,0,0], referenceW)));
+    const ch = Math.max(referenceH, Math.max(1, guiPx((p.CanvasSize || [0,0,0,0]).slice(2), referenceH)));
+    canvas.style.width = cw * sx + "px";
+    canvas.style.height = ch * sy + "px";
+    if (childReference) canvas.style.overflow = "hidden";
     scroller.appendChild(canvas);
     el.appendChild(scroller);
     el.style.setProperty("--sb", Math.max(0, guiNum(p.ScrollBarThickness, 8)) + "px");
     el.style.setProperty("--sbc", p.ScrollBarImageColor3 || "#8a8a8a");
-    scroller.scrollLeft = Math.max(0, guiPx(p.CanvasPosition || [0,0,0,0], size.width));
-    scroller.scrollTop = Math.max(0, guiPx((p.CanvasPosition || [0,0,0,0]).slice(2), size.height));
-    host = canvas;
+    scroller.dataset.uiScaleX = String(sx); scroller.dataset.uiScaleY = String(sy);
+    queueMicrotask(() => {
+      if (!scroller.isConnected) return;
+      scroller.scrollLeft = Math.max(0, guiPx(p.CanvasPosition || [0,0,0,0], referenceW) * sx);
+      scroller.scrollTop = Math.max(0, guiPx((p.CanvasPosition || [0,0,0,0]).slice(2), referenceH) * sy);
+    });
+    host = childReference ? TriancleUIScaling.canvas(canvas, cw, ch, sx, sy, "ggChildCanvas") : canvas;
     childW = cw;
     childH = ch;
   }
@@ -789,6 +982,13 @@ function buildGuiElement(node, parentW, parentH) {
     el.appendChild(host);
     childW = Math.max(1, size.width - pl - pr);
     childH = Math.max(1, size.height - pt - pb);
+    referenceW = Math.max(1, referenceW - pl - pr);
+    referenceH = Math.max(1, referenceH - pt - pb);
+  }
+  if (childReference && node.class !== "ScrollingFrame") {
+    const fit = TriancleUIScaling.transform(node, referenceW, referenceH, childW, childH);
+    host = TriancleUIScaling.canvas(host, referenceW, referenceH, fit.scaleX, fit.scaleY, "ggChildCanvas", fit.left, fit.top);
+    childW = referenceW; childH = referenceH;
   }
   for (const kid of node.children || []) {
     if (isUIModifierNode(kid)) continue;
@@ -809,6 +1009,17 @@ function paintRuntimeNode(node) {
   const pw = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
   const ph = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
   styleGuiElement(el, node, pw, ph);
+}
+
+function scrollRuntimeGui(map, target, x, y) {
+  const node = findRuntimeNode(map, target);
+  const el = node && guiLayerEl ? guiLayerEl.querySelector('[data-gid="' + node.id + '"]') : null;
+  const scroller = el && (el.querySelector(".ggScroll") || el);
+  if (!scroller) return;
+  const px = Math.max(0, guiNum(x)), py = Math.max(0, guiNum(y));
+  node.props.CanvasPosition = [0, px, 0, py];
+  scroller.scrollLeft = px * (Number(scroller.dataset.uiScaleX) || 1);
+  scroller.scrollTop = py * (Number(scroller.dataset.uiScaleY) || 1);
 }
 
 /* ---- smooth GUI position tweens (script block) ---- */
@@ -849,6 +1060,7 @@ function buildRuntimeGui(g) {
     if (el) guiLayerEl.appendChild(el);
   }
   bindScriptEvents(map);
+  bindCodeClicks();
 }
 
 /* ---- block scripts (Script = server, LocalScript = client) ---- */
@@ -891,7 +1103,7 @@ function setRuntimeProp(map, target, prop, raw) {
   const text = String(raw == null ? "" : raw);
   switch (prop) {
     case "Text": p.Text = text; break;
-    case "Visible": p.Visible = !/^(false|0|no|off)$/i.test(text); break;
+    case "Visible": case "ScaleChildren": p[prop] = !/^(false|0|no|off)$/i.test(text); break;
     case "Position":
     case "Size":
     case "CanvasSize":
@@ -903,7 +1115,7 @@ function setRuntimeProp(map, target, prop, raw) {
       p[prop] = text.charAt(0) === "#" ? text : "#" + text; break;
     default: p[prop] = text;
   }
-  if (node.class === "ScreenGui" || prop === "Size" || prop === "CanvasSize" || prop === "CanvasPosition" || prop === "ScrollBarThickness" || prop === "ScrollingDirection") buildRuntimeGui({ map });
+  if (node.class === "ScreenGui" || prop === "Size" || prop === "ScaleChildren" || prop === "ChildScaleMode" || prop === "CanvasSize" || prop === "CanvasPosition" || prop === "ScrollBarThickness" || prop === "ScrollingDirection") buildRuntimeGui({ map });
   else paintRuntimeNode(node);
   return true;
 }
@@ -1215,6 +1427,7 @@ function spawnRuntimePart(args) {
 function destroyRuntimePart(name) {
   const mesh = PART_MESHES.get(name);
   if (mesh && mesh.parent) mesh.parent.remove(mesh);
+  removeRuntimeLights(name);
   for (const map of [PART_SOLIDS, PART_TOUCH]) {
     for (const b of map.get(name) || []) {
       const i = solids.indexOf(b);
@@ -1273,6 +1486,7 @@ function setScriptVar(map, name, value) {
   if (String(before == null ? "" : before) !== map.vars[name]) fireVarChange(map, name);
 }
 function fireVarChange(map, name) {
+  codePush("var", name);
   for (const h of VAR_CHANGE_HANDLERS) {
     if (h.map !== map || h.var !== name) continue;
     if (h.timer) clearTimeout(h.timer);
@@ -1360,6 +1574,7 @@ function updateProximity() {
 }
 function firePrompt(pr) {
   if (!pr) return;
+  codePush("prompt", pr.part);
   for (const h of PROMPT_HANDLERS) {
     if (String(h.part || "").toLowerCase() === String(pr.part || "").toLowerCase()) h.fire();
   }
@@ -1407,7 +1622,7 @@ function bindScriptEvents(map) {
     for (const el of scriptElements(handler.target)) {
       el.style.pointerEvents = "auto";
       el.style.cursor = "pointer";
-      el.addEventListener("click", ev => { ev.stopPropagation(); handler.fire(); });
+      el.addEventListener("click", ev => { ev.stopPropagation(); codePush("click", handler.target); handler.fire(); });
     }
   }
   for (const handler of map.__hovers || []) {
@@ -1426,7 +1641,7 @@ function bindScriptEvents(map) {
 
 /* runs every frame while a "when player touches" script exists */
 function checkTouchScripts() {
-  if (!TOUCH_HANDLERS.length) return;
+  if (!TOUCH_HANDLERS.length && !CODE_QUEUES.length) return;
   const half = (typeof CFG !== "undefined" && CFG.CHAR_HALF_XZ) || 1;
   const height = (typeof CFG !== "undefined" && CFG.CHAR_HEIGHT) || 5;
   const p = player.pos;
@@ -1438,8 +1653,21 @@ function checkTouchScripts() {
           p.z + half > b.minZ && p.z - half < b.maxZ &&
           p.y + height > b.minY - 0.1 && p.y < b.maxY + 0.6) { hit = true; break; }
     }
-    if (hit && !handler.inside) { handler.inside = true; handler.fire(); }
+    if (hit && !handler.inside) { handler.inside = true; codePush("touch", handler.part); handler.fire(); }
     else if (!hit) handler.inside = false;
+  }
+  if (CODE_QUEUES.length) {
+    for (const [part, boxes] of PART_TOUCH) {
+      let hit = false;
+      for (const b of boxes) {
+        if (p.x + half > b.minX && p.x - half < b.maxX &&
+            p.z + half > b.minZ && p.z - half < b.maxZ &&
+            p.y + height > b.minY - 0.1 && p.y < b.maxY + 0.6) { hit = true; break; }
+      }
+      const was = CODE_TOUCH_INSIDE.get(part) || false;
+      if (hit && !was) { CODE_TOUCH_INSIDE.set(part, true); codePush("touch", part); }
+      else if (!hit && was) CODE_TOUCH_INSIDE.set(part, false);
+    }
   }
 }
 
@@ -1450,8 +1678,10 @@ function inputTyping() {
   return !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 window.addEventListener("keydown", e => {
-  if (e.repeat || !KEY_HANDLERS.length || inputTyping()) return;
+  if (e.repeat || inputTyping()) return;
   const key = e.key.toLowerCase();
+  codePush("key", key);
+  if (!KEY_HANDLERS.length) return;
   for (const h of KEY_HANDLERS) if (!h.down && h.key === key) { h.down = true; h.fire(); }
 });
 window.addEventListener("keyup", e => {
@@ -1471,11 +1701,758 @@ function checkVariableWatchers() {
   }
 }
 
+/* ---- natural-disaster effects used by the new script blocks ---- */
+const FX_GAME0 = performance.now();
+const FX_OBJECTS = new Set();
+const FX_TIMERS = new Set();
+let FX_DEFAULTS = null;
+function fxCapture() {
+  if (FX_DEFAULTS) return;
+  FX_DEFAULTS = { bg: scene.background, fog: scene.fog, hemi: hemi.intensity, sun: sun.intensity, fov: camera.fov };
+}
+function fxLater(fn, ms) {
+  const o = { id: setTimeout(() => { FX_TIMERS.delete(o); fn(); }, Math.max(0, ms)) };
+  FX_TIMERS.add(o); return o.id;
+}
+function fxEvery(fn, ms) {
+  const o = { id: setInterval(fn, Math.max(16, ms)), every: true };
+  FX_TIMERS.add(o); return o.id;
+}
+function fxClearTimers() {
+  for (const o of FX_TIMERS) { if (o.every) clearInterval(o.id); else clearTimeout(o.id); }
+  FX_TIMERS.clear();
+}
+function fxAdd(obj) { scene.add(obj); FX_OBJECTS.add(obj); return obj; }
+function fxRemove(obj) {
+  if (!obj) return;
+  FX_OBJECTS.delete(obj);
+  if (obj.parent) obj.parent.remove(obj);
+  obj.traverse && obj.traverse(child => {
+    if (child.geometry) child.geometry.dispose();
+    if (child.material) {
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) { if (m.map) m.map.dispose(); m.dispose(); }
+    }
+  });
+}
+function fxMesh(geo, color, opacity, emissive) {
+  const mat = new THREE.MeshStandardMaterial({ color, transparent: opacity < 1, opacity, roughness: .55, metalness: 0 });
+  if (emissive) { mat.emissive = new THREE.Color(color); mat.emissiveIntensity = .9; }
+  mat.depthWrite = opacity > .5;
+  return new THREE.Mesh(geo, mat);
+}
+function fxToast(text) {
+  const el = document.createElement("div");
+  el.textContent = String(text == null ? "" : text);
+  el.style.cssText = "position:fixed;left:50%;top:16%;transform:translateX(-50%);z-index:20;max-width:min(520px,86vw);padding:11px 18px;border-radius:10px;background:rgba(18,18,18,.9);border:1px solid rgba(255,255,255,.18);color:#fff;font:600 15px system-ui,sans-serif;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.45);pointer-events:none";
+  document.body.appendChild(el);
+  setTimeout(() => { el.style.transition = "opacity .35s"; el.style.opacity = "0"; }, 2200);
+  setTimeout(() => el.remove(), 2700);
+}
+function fxFlashScreen(color, seconds) {
+  const el = document.createElement("div");
+  el.style.cssText = "position:fixed;inset:0;z-index:15;pointer-events:none;background:" + (color || "#fff") + ";opacity:.75;transition:opacity " + Math.max(.05, seconds || .4) + "s ease-out";
+  document.body.appendChild(el);
+  requestAnimationFrame(() => { el.style.opacity = "0"; });
+  setTimeout(() => el.remove(), Math.max(100, (seconds || .4) * 1000 + 100));
+}
+function fxShakeScreen(strength, seconds) {
+  const c = document.getElementById("c"); if (!c) return;
+  const t0 = performance.now(), dur = Math.max(.1, seconds || 1) * 1000, mag = Math.max(1, strength || 10);
+  const prev = c.style.transform;
+  (function step() {
+    const k = 1 - (performance.now() - t0) / dur;
+    if (k <= 0) { c.style.transform = prev; return; }
+    c.style.transform = "translate(" + ((Math.random() - .5) * mag * k).toFixed(2) + "px," + ((Math.random() - .5) * mag * k).toFixed(2) + "px)";
+    requestAnimationFrame(step);
+  })();
+}
+function fxFog(color, near, far) {
+  fxCapture();
+  scene.fog = new THREE.Fog(color || "#aab4bb", Math.max(0, near), Math.max(1, far));
+}
+function fxSky(color) {
+  fxCapture();
+  scene.background = new THREE.Color(color || "#8fb8f0");
+}
+function fxDamageNear(x, y, z, radius, amount) {
+  const dx = player.pos.x - x, dy = player.pos.y - y, dz = player.pos.z - z;
+  if (Math.sqrt(dx * dx + dy * dy + dz * dz) <= Math.max(1, radius)) damagePlayer(Math.max(0, amount));
+}
+function fxExplosion(x, y, z, radius, force, color) {
+  const m = fxMesh(new THREE.SphereGeometry(1, 16, 12), color || 0xff9a3c, .9, true);
+  m.position.set(x, y, z); fxAdd(m);
+  const t0 = performance.now(), dur = 520, r = Math.max(1, radius);
+  (function step() {
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    m.scale.setScalar(.4 + k * r);
+    m.material.opacity = .9 * (1 - k);
+    if (k < 1) requestAnimationFrame(step); else fxRemove(m);
+  })();
+  fxFlashScreen("#ffd9a0", .28);
+  fxShakeScreen(Math.min(24, r * 1.2), .45);
+  fxDamageNear(x, y, z, r * 1.2, 12 + (force || 20) * .3);
+  const dx = player.pos.x - x, dy = player.pos.y - y, dz = player.pos.z - z;
+  const d = Math.max(1, Math.sqrt(dx * dx + dy * dy + dz * dz));
+  const push = Math.max(0, (force || 20)) / d;
+  player.vel.x += dx * push; player.vel.y += Math.max(2, dy * push + 4); player.vel.z += dz * push;
+}
+function fxLightning(x, y, z, damage) {
+  const pts = [];
+  let px = x + (Math.random() - .5) * 26, py = y + 60, pz = z + (Math.random() - .5) * 26;
+  for (let i = 0; i < 7; i++) { pts.push(new THREE.Vector3(px, py, pz)); px += (Math.random() - .5) * 9; py -= 7.5; pz += (Math.random() - .5) * 9; }
+  pts.push(new THREE.Vector3(x, y, z));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xe8f5ff, transparent: true, opacity: 1 }));
+  fxAdd(line); fxLater(() => fxRemove(line), 170);
+  fxFlashScreen("#e8f5ff", .22);
+  fxShakeScreen(8, .3);
+  fxDamageNear(x, y, z, 9, damage);
+}
+function fxMeteor(x, z, size, color, damage) {
+  const s = Math.max(.5, size || 3);
+  const m = fxMesh(new THREE.SphereGeometry(s, 14, 10), color || 0xff6a2a, 1, true);
+  m.position.set(x, 78, z); fxAdd(m);
+  const t0 = performance.now(), dur = 1400;
+  (function step() {
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    m.position.y = 78 - k * 77;
+    m.rotation.x += .08; m.rotation.z += .05;
+    if (k < 1) requestAnimationFrame(step);
+    else { fxRemove(m); fxExplosion(x, 1, z, s * 3.2, s * 8, color || 0xff8a3c); }
+  })();
+}
+function fxDebris(x, y, z, count, size, color) {
+  const n = Math.max(1, Math.min(150, count || 8));
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(.2, (size || 1.5) * (.5 + Math.random()));
+    const m = fxMesh(new THREE.BoxGeometry(s, s, s), color || 0x9a8f80, 1);
+    m.position.set(x + (Math.random() - .5) * 20, y + 15 + Math.random() * 25, z + (Math.random() - .5) * 20);
+    m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    fxAdd(m);
+    const vy = -(18 + Math.random() * 20), vx = (Math.random() - .5) * 8, vz = (Math.random() - .5) * 8;
+    let last = performance.now();
+    const tick = () => {
+      const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now;
+      m.position.x += vx * dt; m.position.z += vz * dt;
+      m.position.y += vy * dt; m.rotation.x += dt * 3; m.rotation.z += dt * 2;
+      if (m.position.y < .4) { fxRemove(m); return; }
+      if (FX_OBJECTS.has(m)) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+}
+function fxRainSnow(kind, seconds, intensity) {
+  const snow = kind === "snow";
+  const count = Math.round((snow ? 420 : 700) * Math.max(.2, Math.min(3, intensity || 1)));
+  const pos = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = (Math.random() - .5) * 110;
+    pos[i * 3 + 1] = Math.random() * 60;
+    pos[i * 3 + 2] = (Math.random() - .5) * 110;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({ color: snow ? 0xffffff : 0xaad4ff, size: snow ? .28 : .12, transparent: true, opacity: snow ? .85 : .7, depthWrite: false });
+  const pts = new THREE.Points(geo, mat); fxAdd(pts);
+  const cx = player.pos.x, cz = player.pos.z;
+  const t0 = performance.now(), dur = Math.max(.5, seconds || 10) * 1000;
+  (function step() {
+    if (!FX_OBJECTS.has(pts)) return;
+    const t = (performance.now() - t0) / dur;
+    const arr = geo.attributes.position.array;
+    for (let i = 0; i < count; i++) {
+      arr[i * 3 + 1] -= snow ? .18 : .95;
+      if (snow) arr[i * 3] += Math.sin((performance.now() / 900) + i) * .015;
+      if (arr[i * 3 + 1] < 0) { arr[i * 3 + 1] = 55; arr[i * 3] = (Math.random() - .5) * 110; arr[i * 3 + 2] = (Math.random() - .5) * 110; }
+    }
+    geo.attributes.position.needsUpdate = true;
+    pts.position.set(cx, 0, cz);
+    if (t < 1) requestAnimationFrame(step); else fxRemove(pts);
+  })();
+}
+function fxTornado(x, z, seconds, strength) {
+  const g = new THREE.Group(); g.position.set(x, 0, z);
+  for (let i = 0; i < 6; i++) {
+    const r = 2 + i * 1.1;
+    const m = fxMesh(new THREE.CylinderGeometry(r * .55, r, 10, 14, 1, true), 0x6f7d88, .18 + i * .02);
+    m.position.y = 5 + i * 7; g.add(m);
+  }
+  fxAdd(g);
+  const end = performance.now() + Math.max(1, seconds || 10) * 1000;
+  let hurt = 0;
+  const timer = fxEvery(() => {
+    if (performance.now() > end) { fxClearOne(timer); fxRemove(g); return; }
+    g.children.forEach((m, i) => { m.rotation.y += .08 + i * .02; });
+    const dx = player.pos.x - x, dz = player.pos.z - z, d = Math.sqrt(dx * dx + dz * dz);
+    if (d < 30) {
+      const pull = Math.max(1, strength || 30) / Math.max(2, d);
+      player.vel.x -= dx * pull * .012; player.vel.z -= dz * pull * .012; player.vel.y += .07;
+      if ((hurt += 100) >= 700) { hurt = 0; damagePlayer(3); }
+      fxShakeScreen(4, .15);
+    }
+  }, 100);
+}
+function fxClearOne(id) {
+  for (const o of FX_TIMERS) if (o.id === id) { if (o.every) clearInterval(o.id); else clearTimeout(o.id); FX_TIMERS.delete(o); return; }
+}
+function fxFlood(height, seconds, lava) {
+  const h = Math.max(.5, height || 10);
+  const s = 420;
+  const m = fxMesh(new THREE.BoxGeometry(s, 1, s), lava ? 0xff5a1f : 0x2f86c9, lava ? .88 : .55, lava);
+  m.position.set(0, -1, 0); fxAdd(m);
+  const t0 = performance.now(), dur = Math.max(.3, seconds || 10) * 1000;
+  (function step() {
+    if (!FX_OBJECTS.has(m)) return;
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    m.position.y = -1 + k * (h + 1);
+    if (k < 1) requestAnimationFrame(step);
+  })();
+  const timer = fxEvery(() => {
+    if (!FX_OBJECTS.has(m)) { fxClearOne(timer); return; }
+    if (player.pos.y < m.position.y + .4) damagePlayer(lava ? 6 : 2);
+    if (lava) fxFlashScreen("#ff6a1a", .12);
+  }, 1000);
+}
+function fxTsunami(x, z, height, speed, damage) {
+  const h = Math.max(1, height || 25), w = 90;
+  const m = fxMesh(new THREE.BoxGeometry(w, h, 4), 0x2f86c9, .62);
+  m.position.set(x, h / 2, z); fxAdd(m);
+  const v = Math.max(5, speed || 30), step = v / 60;
+  let last = performance.now(), lastHit = 0;
+  (function tick() {
+    if (!FX_OBJECTS.has(m)) return;
+    const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now;
+    m.position.z += v * dt;
+    const dx = Math.abs(player.pos.x - m.position.x), dz = Math.abs(player.pos.z - m.position.z);
+    if (dx < w / 2 && dz < 6 && player.pos.y < h && now - lastHit > 700) { lastHit = now; damagePlayer(Math.max(2, damage)); }
+    if (m.position.z > (z + 260)) { fxRemove(m); return; }
+    requestAnimationFrame(tick);
+  })();
+}
+function fxFireSmoke(x, y, z, seconds, size, smoke) {
+  const g = new THREE.Group(); g.position.set(x, y, z);
+  const n = smoke ? 5 : 4;
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(.4, (size || 3) * (.6 + Math.random() * .8));
+    const m = fxMesh(new THREE.SphereGeometry(s, 10, 8), smoke ? 0x5b5b5b : (i % 2 ? 0xffb23a : 0xff4d1a), smoke ? .28 : .55, !smoke);
+    m.position.set((Math.random() - .5) * size, i * s, (Math.random() - .5) * size);
+    g.add(m);
+  }
+  fxAdd(g);
+  const t0 = performance.now(), dur = Math.max(.5, seconds || 8) * 1000;
+  let last = performance.now();
+  (function tick() {
+    if (!FX_OBJECTS.has(g)) return;
+    const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now;
+    g.children.forEach((m, i) => {
+      m.position.y += (smoke ? 2.6 : 1.2) * dt;
+      m.position.x += Math.sin(now / 500 + i) * .02;
+      const k = Math.min(1, (now - t0) / dur);
+      m.scale.setScalar((smoke ? 1 : 1) + k * .9);
+      m.material.opacity = (smoke ? .28 : .55) * (1 - k * .65);
+    });
+    if (now - t0 < dur) requestAnimationFrame(tick); else fxRemove(g);
+  })();
+  if (!smoke) {
+    const timer = fxEvery(() => {
+      if (!FX_OBJECTS.has(g)) { fxClearOne(timer); return; }
+      fxDamageNear(x, y, z, Math.max(2, size) * 1.8, 3);
+    }, 1000);
+  }
+}
+function fxWind(x, z, seconds, strength) {
+  const sx = guiNum(x, 1), sz = guiNum(z, 0), f = Math.max(0, strength || 20);
+  const end = performance.now() + Math.max(.5, seconds || 8) * 1000;
+  const timer = fxEvery(() => {
+    if (performance.now() > end) { fxClearOne(timer); return; }
+    player.vel.x += sx * f * .004; player.vel.z += sz * f * .004;
+  }, 100);
+}
+function fxBlackout(seconds) {
+  fxCapture();
+  hemi.intensity = .08; sun.intensity = .05;
+  fxLater(() => { hemi.intensity = FX_DEFAULTS.hemi; sun.intensity = FX_DEFAULTS.sun; }, Math.max(.5, seconds || 8) * 1000);
+}
+function fxStorm(seconds, intensity) {
+  fxRainSnow("rain", seconds, intensity);
+  const end = performance.now() + Math.max(1, seconds || 15) * 1000;
+  const timer = fxEvery(() => {
+    if (performance.now() > end) { fxClearOne(timer); return; }
+    fxLightning(player.pos.x + (Math.random() - .5) * 90, 4, player.pos.z + (Math.random() - .5) * 90, 0);
+    fxShakeScreen(5, .3);
+  }, 1700);
+  fxFog("#7f8b96", 40, 260);
+}
+function fxReset() {
+  fxClearTimers();
+  for (const o of [...FX_OBJECTS]) fxRemove(o);
+  FX_OBJECTS.clear();
+  fxCapture();
+  scene.fog = FX_DEFAULTS.fog;
+  scene.background = FX_DEFAULTS.bg;
+  hemi.intensity = FX_DEFAULTS.hemi;
+  sun.intensity = FX_DEFAULTS.sun;
+  camera.fov = FX_DEFAULTS.fov; camera.updateProjectionMatrix();
+  me.avatar.group.visible = true;
+}
+function fxPart(name) { return PART_MESHES.get(name); }
+function playerTouchingPart(name) {
+  const boxes = PART_TOUCH.get(name) || PART_SOLIDS.get(name) || [];
+  const half = (typeof CFG !== "undefined" && CFG.CHAR_HALF_XZ) || 1;
+  const height = (typeof CFG !== "undefined" && CFG.CHAR_HEIGHT) || 5;
+  const p = player.pos;
+  return boxes.some(b => p.x + half > b.minX && p.x - half < b.maxX &&
+    p.z + half > b.minZ && p.z - half < b.maxZ &&
+    p.y + height > b.minY - .1 && p.y < b.maxY + .6);
+}
+function fxPushPart(name, vx, vy, vz, seconds) {
+  const mesh = PART_MESHES.get(name); if (!mesh) return;
+  const t0 = performance.now(), dur = Math.max(.1, seconds || .6) * 1000;
+  const sx = mesh.position.x, sy = mesh.position.y, sz = mesh.position.z;
+  (function step() {
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    mesh.position.set(sx + guiNum(vx) * k, sy + guiNum(vy) * k, sz + guiNum(vz) * k);
+    if (k < 1) requestAnimationFrame(step);
+  })();
+}
+function fxGlowPart(name, on) {
+  const mesh = PART_MESHES.get(name); if (!mesh) return;
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const cloned = mats.map(m => m && m.clone ? m.clone() : m);
+  mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0];
+  for (const m of cloned) {
+    if (!m || !m.emissive) continue;
+    m.emissive.setHex(on ? 0xffb347 : 0x000000);
+    m.emissiveIntensity = on ? .9 : 0;
+    m.needsUpdate = true;
+  }
+}
+function fxParticleBurst(x, y, z, color, count, speed, size, life, gravity) {
+  const n = Math.max(1, Math.min(400, Math.round(count || 30)));
+  const pos = new Float32Array(n * 3), vel = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = x + (Math.random() - .5) * .6;
+    pos[i * 3 + 1] = y + (Math.random() - .5) * .6;
+    pos[i * 3 + 2] = z + (Math.random() - .5) * .6;
+    const a = Math.random() * Math.PI * 2, b = (Math.random() - .2) * Math.PI, sp = (speed || 12) * (.35 + Math.random() * .9);
+    vel[i * 3] = Math.cos(a) * Math.cos(b) * sp;
+    vel[i * 3 + 1] = Math.sin(b) * sp + 2;
+    vel[i * 3 + 2] = Math.sin(a) * Math.cos(b) * sp;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({ color: color || "#ff9a3c", size: size || .3, transparent: true, opacity: 1, depthWrite: false });
+  const pts = new THREE.Points(geo, mat); fxAdd(pts);
+  const t0 = performance.now(), dur = Math.max(.1, life || 1.2) * 1000, g = gravity == null ? 8 : guiNum(gravity);
+  let last = performance.now();
+  (function step() {
+    if (!FX_OBJECTS.has(pts)) return;
+    const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now;
+    const arr = geo.attributes.position.array;
+    for (let i = 0; i < n; i++) {
+      vel[i * 3 + 1] -= g * dt;
+      arr[i * 3] += vel[i * 3] * dt;
+      arr[i * 3 + 1] += vel[i * 3 + 1] * dt;
+      arr[i * 3 + 2] += vel[i * 3 + 2] * dt;
+    }
+    geo.attributes.position.needsUpdate = true;
+    mat.opacity = Math.max(0, 1 - (now - t0) / dur);
+    if (now - t0 < dur) requestAnimationFrame(step); else fxRemove(pts);
+  })();
+}
+function fxFallingPart(x, y, z, size, color, vx, vy, vz, damage) {
+  const s = Math.max(.2, size || 2);
+  const mesh = fxMesh(new THREE.BoxGeometry(s, s, s), color || 0x888888, 1);
+  mesh.position.set(x, y, z); fxAdd(mesh);
+  let name = "", seq = 1;
+  do { name = "Falling" + seq++; } while (PART_MESHES.has(name));
+  PART_MESHES.set(name, mesh);
+  PART_INFO.set(name, { size: [s, s, s], base: [s, s, s], scale0: [1, 1, 1], shape: 1 });
+  let vyNow = guiNum(vy), last = performance.now();
+  const tick = () => {
+    if (!FX_OBJECTS.has(mesh)) { PART_MESHES.delete(name); PART_INFO.delete(name); return; }
+    const t = performance.now(), dt = Math.min(.05, (t - last) / 1000); last = t;
+    mesh.position.x += guiNum(vx) * dt;
+    mesh.position.z += guiNum(vz) * dt;
+    mesh.position.y += vyNow * dt;
+    vyNow -= 30 * dt;
+    mesh.rotation.x += dt; mesh.rotation.z += dt * .7;
+    if (mesh.position.y <= s / 2) {
+      const px = mesh.position.x, py = mesh.position.y, pz = mesh.position.z;
+      fxRemove(mesh); PART_MESHES.delete(name); PART_INFO.delete(name);
+      if (guiNum(damage) > 0) fxExplosion(px, py, pz, s * 2.2, s * 5);
+      return;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return name;
+}
+function fxBeam(x1, y1, z1, x2, y2, z2, color, seconds) {
+  const a = new THREE.Vector3(guiNum(x1), guiNum(y1), guiNum(z1)), b = new THREE.Vector3(guiNum(x2), guiNum(y2), guiNum(z2));
+  const pts = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12, p = a.clone().lerp(b, t);
+    if (i > 0 && i < 12) { p.x += (Math.random() - .5) * .7; p.z += (Math.random() - .5) * .7; }
+    pts.push(p);
+  }
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: color || 0xdff2ff, transparent: true, opacity: 1 }));
+  fxAdd(line);
+  const ms = Math.max(.05, guiNum(seconds, .2)) * 1000;
+  const t0 = performance.now();
+  (function fade() {
+    if (!FX_OBJECTS.has(line)) return;
+    const k = Math.min(1, (performance.now() - t0) / ms);
+    line.material.opacity = 1 - k;
+    if (k < 1) requestAnimationFrame(fade); else fxRemove(line);
+  })();
+}
+
+/* ---- Luau code scripts ---- */
+const CODE_QUEUES = [];
+const CODE_TOUCH_INSIDE = new Map();
+const CODE_CLICK_TARGETS = new Set();
+let LUAU_MODULE = null;
+function codePush(kind, name) {
+  const ev = String(kind) + "|" + String(name == null ? "" : name);
+  for (const q of CODE_QUEUES) { q.push(ev); if (q.length > 200) q.shift(); }
+}
+function bindCodeClicks() {
+  if (!guiLayerEl) return;
+  for (const el of guiLayerEl.querySelectorAll(".ggObj, .ggScreen")) {
+    const name = String(el.dataset.name || "");
+    if (!name || !CODE_CLICK_TARGETS.has(name.toLowerCase()) || el.dataset.codeClickBound) continue;
+    el.dataset.codeClickBound = "1";
+    el.style.pointerEvents = "auto";
+    el.style.cursor = "pointer";
+    el.addEventListener("click", ev => { ev.stopPropagation(); codePush("click", name); });
+  }
+}
+function registerCodeClick(name) {
+  const key = String(name == null ? "" : name).toLowerCase();
+  if (!key) return;
+  CODE_CLICK_TARGETS.add(key);
+  bindCodeClicks();
+}
+function nextCodeEvent() { return ""; }
+function codeAction(kind) {
+  const a = arguments[1], b = arguments[2], c = arguments[3], d = arguments[4], e = arguments[5], f = arguments[6], g = arguments[7], h = arguments[8];
+  const map = guiLayerMap || { vars: {} };
+  const str = v => String(v == null ? "" : v);
+  const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  switch (kind) {
+    case "promptGamepass": Gamepasses.prompt(str(a)); return "";
+    case "ownsGamepass": return Gamepasses.owns(str(a));
+    case "print": console.log("[Luau]", ...[...arguments].slice(1)); return "";
+    case "getVar": return scriptVar(map, str(a));
+    case "setVar": setScriptVar(map, str(a), str(b)); return str(b);
+    case "changeVar": setScriptVar(map, str(a), String(guiNum(scriptVar(map, str(a))) + num(b))); return scriptVar(map, str(a));
+    case "random": { const lo = Math.min(num(a), num(b)), hi = Math.max(num(a), num(b)); return lo + Math.random() * (hi - lo); }
+    case "time": return (performance.now() - FX_GAME0) / 1000;
+    case "partColor": setPartColour(str(a), str(b)); return "";
+    case "partTransparency": setPartTransparency(str(a), num(b)); return "";
+    case "partVisible": setPartVisible(str(a), !!b); return "";
+    case "partCount": return PART_MESHES.size;
+    case "partName": {
+      const names = Array.from(PART_MESHES.keys());
+      const i = Math.round(num(a)) - 1;
+      return names[i] || "";
+    }
+    case "partNames": {
+      return Array.from(PART_MESHES.keys()).join(str(a) || ",");
+    }
+    case "partMaterial": setRuntimePartMaterial(str(a), str(b)); return "";
+    case "partPos": { const m = PART_MESHES.get(str(a)); return m ? (m.position.x + "," + m.position.y + "," + m.position.z) : ""; }
+    case "setPartPos": setPartPosition(str(a), num(b), num(c), num(d)); return "";
+    case "movePart": moveRuntimePart(str(a), num(b), num(c), num(d)); return "";
+    case "partSize": setPartSize(str(a), num(b), num(c), num(d)); return "";
+    case "rotatePart": rotateRuntimePart(str(a), num(b), num(c), num(d)); return "";
+    case "tweenPart": tweenRuntimePart(str(a), num(b), num(c), num(d), num(e)); return "";
+    case "spawnPart": return spawnRuntimePart({ shape: num(a), x: b, y: c, z: d, sx: e, sy: f, sz: g, color: h });
+    case "clonePart": return cloneRuntimePart(str(a), num(b), num(c), num(d));
+    case "destroyPart": destroyRuntimePart(str(a)); return "";
+    case "partGlow": fxGlowPart(str(a), !!b); return "";
+    case "pushPart": fxPushPart(str(a), num(b), num(c), num(d), num(e) || .6); return "";
+    case "explodeAt": fxExplosion(num(a), num(b), num(c), num(d), num(e)); return "";
+    case "explodePart": { const m = PART_MESHES.get(str(a)); if (m) fxExplosion(m.position.x, m.position.y, m.position.z, num(b), num(c)); return ""; }
+    case "damageNear": fxDamageNear(num(a), num(b), num(c), num(d), num(e)); return "";
+    case "particleBurst": fxParticleBurst(num(a), num(b), num(c), str(d), num(e), num(f), num(g), num(h), num(arguments[9])); return "";
+    case "fallingPart": return fxFallingPart(num(a), num(b), num(c), num(d), str(e), num(f), num(g), num(h), num(arguments[9]));
+    case "beam": fxBeam(a, b, c, d, e, f, str(g), num(h)); return "";
+    case "water":
+    case "lava": {
+      const lava = kind === "lava";
+      const n = spawnRuntimePart({ shape: 1, x: a, y: b, z: c, sx: d, sy: e, sz: f, color: lava ? "#ff5a1f" : "#2f86c9" });
+      const m = PART_MESHES.get(n), mats = m && (Array.isArray(m.material) ? m.material : [m.material]);
+      for (const mm of mats || []) { if (!mm) continue; mm.transparent = true; mm.opacity = lava ? .85 : .55; mm.depthWrite = false; if (lava && mm.emissive) { mm.emissive.setHex(0xff5a1f); mm.emissiveIntensity = .9; } mm.needsUpdate = true; }
+      setPartCollide(n, false);
+      return n;
+    }
+    case "teleport": teleportPlayer(a, b, c); return "";
+    case "damage": damagePlayer(num(a)); return "";
+    case "heal": healPlayer(num(a)); return "";
+    case "kill": killPlayer(); return "";
+    case "respawn": respawn(); return "";
+    case "setHealth": setPlayerHealth(num(a)); return "";
+    case "maxHealth": setPlayerMaxHealth(num(a)); return "";
+    case "forcefield": giveForcefield(num(a)); return "";
+    case "teleportPart": teleportPlayerToPart(str(a)); return "";
+    case "partProp": {
+      const p = str(a), prop = str(b), val = str(c);
+      if (prop === "Color") setPartColour(p, val);
+      else if (prop === "Transparency") setPartTransparency(p, val);
+      else if (prop === "Anchored") setPartAnchored(p, !/^(false|0|no|off|)$/i.test(val));
+      else if (prop === "CanCollide") setPartCollide(p, !/^(false|0|no|off|)$/i.test(val));
+      else if (prop === "Material") setRuntimePartMaterial(p, val);
+      return "";
+    }
+    case "promptProp": {
+      const pr = (map.prompts || []).find(x => String(x.part || "").toLowerCase() === str(a).toLowerCase());
+      if (pr) { const prop = str(b), raw = str(c); if (prop === "Enabled") pr.enabled = !/^(false|0|no|off|)$/i.test(raw); else if (prop === "HoldDuration") pr.holdDuration = num(raw); else if (prop === "MaxActivationDistance") pr.maxActivationDistance = num(raw); else pr[prop] = raw; updateProximity(); }
+      return "";
+    }
+    case "walkSpeed": CFG.WALK_SPEED = Math.max(1, Math.min(200, num(a))); return "";
+    case "jumpPower": CFG.JUMP_POWER = Math.max(0, Math.min(500, num(a))); return "";
+    case "gravity": setGameGravity(a); return "";
+    case "launch": player.vel.set(num(a), num(b), num(c)); return "";
+    case "freeze": { const old = CFG.WALK_SPEED; CFG.WALK_SPEED = 0; setTimeout(() => { CFG.WALK_SPEED = old; }, Math.max(.1, num(a)) * 1000); return ""; }
+    case "invisible": me.avatar.group.visible = !b; return "";
+    case "fov": camera.fov = Math.max(20, Math.min(140, num(a))); camera.updateProjectionMatrix(); return "";
+    case "text": setRuntimeProp(map, str(a), "Text", str(b)); return "";
+    case "textVar": setRuntimeProp(map, str(a), "Text", scriptVar(map, str(b))); return "";
+    case "guiProp": setRuntimeProp(map, str(a), str(b), str(c)); return "";
+    case "guiVisible": setRuntimeProp(map, str(a), "Visible", b ? "true" : "false"); return "";
+    case "guiColor": setRuntimeProp(map, str(a), "BackgroundColor3", str(b)); return "";
+    case "guiTextColor": setRuntimeProp(map, str(a), "TextColor3", str(b)); return "";
+    case "guiSize": setRuntimeProp(map, str(a), "Size", num(b) + "," + num(c)); return "";
+    case "guiPos": setRuntimeProp(map, str(a), "Position", num(b) + "," + num(c)); return "";
+    case "guiTextSize": setRuntimeProp(map, str(a), "TextSize", String(num(b))); return "";
+    case "guiRotation": setRuntimeProp(map, str(a), "Rotation", String(num(b))); return "";
+    case "guiTextTransparency": setRuntimeProp(map, str(a), "TextTransparency", String(num(b))); return "";
+    case "guiBgTransparency": setRuntimeProp(map, str(a), "BackgroundTransparency", String(num(b))); return "";
+    case "tweenGui": tweenRuntimeGui(str(a), num(b), num(c), num(d)); return "";
+    case "scroll": scrollRuntimeGui(map, str(a), b, c); return "";
+    case "toast": fxToast(str(a)); return "";
+    case "addLight": {
+      const data = addRuntimeLight(str(a), str(b), c, d, e, str(f), num(g));
+      return data ? data.id : "";
+    }
+    case "setLight": setRuntimeLightProp(str(a), str(b), c); return "";
+    case "removeLight": removeRuntimeLights(str(a)); return "";
+    case "shake": fxShakeScreen(num(a), num(b)); return "";
+    case "flash": fxFlashScreen(str(a), num(b)); return "";
+    case "fog": fxFog(str(a), num(b), num(c)); return "";
+    case "sky": fxSky(str(a)); return "";
+    case "isTouching": return playerTouchingPart(str(a));
+    case "distancePlayer": { const m = PART_MESHES.get(str(a)); return m ? m.position.distanceTo(player.pos) : 0; }
+    case "playerPos": return player.pos.x + "," + player.pos.y + "," + player.pos.z;
+    case "partExists": return PART_MESHES.has(str(a));
+    default: return "";
+  }
+}
+async function loadLuau() {
+  if (!LUAU_MODULE) LUAU_MODULE = import("https://cdn.jsdelivr.net/npm/luau-web@1.5.1/src/index.js");
+  return LUAU_MODULE;
+}
+const LUAU_BOOTSTRAP = String.raw`
+local threads = {}
+local handlers = {}
+task = task or {}
+function task.spawn(fn, ...)
+  local co = coroutine.create(fn)
+  local args = table.pack(...)
+  threads[co] = { co = co, wait = 0, args = args }
+  return co
+end
+function task.delay(sec, fn, ...)
+  local co = coroutine.create(fn)
+  local args = table.pack(...)
+  threads[co] = { co = co, wait = tonumber(sec) or 0, args = args }
+  return co
+end
+function task.wait(sec) coroutine.yield(tonumber(sec) or 0) end
+function task.cancel(co) threads[co] = nil end
+function task.defer(fn, ...) return task.spawn(fn, ...) end
+wait = task.wait
+function __tick(dt)
+  for co, t in pairs(threads) do
+    t.wait = t.wait - (tonumber(dt) or 0)
+    if t.wait <= 0 then
+      local a = t.args
+      local ok, res = coroutine.resume(co, table.unpack(a, 1, a.n))
+      t.args = table.pack()
+      if not ok then
+        print("[Luau] " .. tostring(res))
+        threads[co] = nil
+      elseif coroutine.status(co) == "dead" then
+        threads[co] = nil
+      else
+        t.wait = tonumber(res) or 0
+      end
+    end
+  end
+end
+local function add(kind, name, fn)
+  handlers[kind] = handlers[kind] or {}
+  table.insert(handlers[kind], { name = name, fn = fn })
+end
+local function __vec3(s)
+  if type(s) == "table" then return s end
+  if type(s) ~= "string" or s == "" then return nil end
+  local out = {}
+  for n in string.gmatch(s, "[^,]+") do out[#out + 1] = tonumber(n) or 0 end
+  return out
+end
+game = {}
+game.promptGamepass = function(id) return __action("promptGamepass", tostring(id)) end
+game.ownsGamepass = function(id) return __action("ownsGamepass", tostring(id)) end
+function game.onGamepassPurchased(id, fn) add("gamepass", tostring(id), fn) end
+function game.onTouch(name, fn) add("touch", name, fn) end
+function game.onClick(name, fn) add("click", name, fn); __registerClick(name) end
+function game.onPrompt(name, fn) add("prompt", name, fn) end
+function game.onKey(name, fn)
+  local key = string.lower(tostring(name))
+  if key == "space" then key = " " end
+  add("key", key, fn)
+end
+function game.onDeath(fn) add("death", "*", fn) end
+function game.onRespawn(fn) add("respawn", "*", fn) end
+function game.onVariable(name, fn) add("var", name, fn) end
+function game.onEvent(kind, name, fn) add(kind, name or "*", fn) end
+function game.onStart(fn) task.spawn(fn) end
+function game.every(sec, fn) task.spawn(function() while true do task.wait(sec); fn() end end) end
+function game.after(sec, fn) task.delay(sec, fn) end
+game.setVar = function(n, v) return __action("setVar", n, v) end
+game.getVar = function(n) return __action("getVar", n) end
+game.changeVar = function(n, v) return __action("changeVar", n, v) end
+game.random = function(a, b) return __action("random", a, b) end
+game.time = function() return __action("time") end
+game.teleport = function(x, y, z) return __action("teleport", x, y, z) end
+game.damage = function(n) return __action("damage", n) end
+game.heal = function(n) return __action("heal", n) end
+game.kill = function() return __action("kill") end
+game.respawn = function() return __action("respawn") end
+game.walkSpeed = function(n) return __action("walkSpeed", n) end
+game.jumpPower = function(n) return __action("jumpPower", n) end
+game.gravity = function(n) return __action("gravity", n) end
+game.launch = function(x, y, z) return __action("launch", x, y, z) end
+game.freeze = function(n) return __action("freeze", n) end
+game.invisible = function(on) return __action("invisible", on) end
+game.fov = function(n) return __action("fov", n) end
+game.partColor = function(p, c) return __action("partColor", p, c) end
+game.partTransparency = function(p, n) return __action("partTransparency", p, n) end
+game.partVisible = function(p, on) return __action("partVisible", p, on) end
+game.partCount = function() return __action("partCount") end
+game.partName = function(i) return __action("partName", i) end
+game.partNames = function(sep) return __action("partNames", sep or ",") end
+game.partMaterial = function(p, m) return __action("partMaterial", p, m) end
+game.partPos = function(p) return __vec3(__action("partPos", p)) end
+game.setPartPos = function(p, x, y, z) return __action("setPartPos", p, x, y, z) end
+game.movePart = function(p, x, y, z) return __action("movePart", p, x, y, z) end
+game.partSize = function(p, x, y, z) return __action("partSize", p, x, y, z) end
+game.rotatePart = function(p, x, y, z) return __action("rotatePart", p, x, y, z) end
+game.tweenPart = function(p, x, y, z, n) return __action("tweenPart", p, x, y, z, n) end
+game.spawnPart = function(shape, x, y, z, sx, sy, sz, color) return __action("spawnPart", shape, x, y, z, sx, sy, sz, color) end
+game.clonePart = function(p, x, y, z) return __action("clonePart", p, x, y, z) end
+game.destroyPart = function(p) return __action("destroyPart", p) end
+game.partGlow = function(p, on) return __action("partGlow", p, on) end
+game.pushPart = function(p, x, y, z, n) return __action("pushPart", p, x, y, z, n) end
+game.explodeAt = function(x, y, z, r, f) return __action("explodeAt", x, y, z, r, f) end
+game.explodePart = function(p, r, f) return __action("explodePart", p, r, f) end
+game.damageNear = function(x, y, z, r, n) return __action("damageNear", x, y, z, r, n) end
+game.particleBurst = function(x, y, z, c, count, speed, size, life, gravity) return __action("particleBurst", x, y, z, c, count, speed, size, life, gravity) end
+game.fallingPart = function(x, y, z, size, c, vx, vy, vz, damage) return __action("fallingPart", x, y, z, size, c, vx, vy, vz, damage) end
+game.beam = function(x1, y1, z1, x2, y2, z2, c, sec) return __action("beam", x1, y1, z1, x2, y2, z2, c, sec) end
+game.water = function(x, y, z, sx, sy, sz) return __action("water", x, y, z, sx, sy, sz) end
+game.lava = function(x, y, z, sx, sy, sz) return __action("lava", x, y, z, sx, sy, sz) end
+game.text = function(t, v) return __action("text", t, v) end
+game.textVar = function(t, v) return __action("textVar", t, v) end
+game.guiProp = function(t, p, v) return __action("guiProp", t, p, v) end
+game.guiVisible = function(t, on) return __action("guiVisible", t, on) end
+game.guiColor = function(t, c) return __action("guiColor", t, c) end
+game.guiTextColor = function(t, c) return __action("guiTextColor", t, c) end
+game.guiSize = function(t, x, y) return __action("guiSize", t, x, y) end
+game.guiPos = function(t, x, y) return __action("guiPos", t, x, y) end
+game.tweenGui = function(t, x, y, n) return __action("tweenGui", t, x, y, n) end
+game.scroll = function(t, x, y) return __action("scroll", t, x, y) end
+game.toast = function(t) return __action("toast", t) end
+game.addLight = function(p, t, c, b, r, f, a) return __action("addLight", p, t, c, b, r, f, a) end
+game.setLight = function(p, prop, v) return __action("setLight", p, prop, v) end
+game.removeLight = function(p) return __action("removeLight", p) end
+game.shake = function(n, s) return __action("shake", n, s) end
+game.flash = function(c, s) return __action("flash", c, s) end
+game.fog = function(c, near, far) return __action("fog", c, near, far) end
+game.sky = function(c) return __action("sky", c) end
+game.isTouching = function(p) return __action("isTouching", p) end
+game.distanceToPlayer = function(p) return __action("distancePlayer", p) end
+game.playerPos = function() return __vec3(__action("playerPos")) end
+game.partExists = function(p) return __action("partExists", p) end
+task.spawn(function()
+  while true do
+    local ev = __nextCodeEvent()
+    while ev ~= nil and ev ~= "" do
+      local i = string.find(ev, "|", 1, true)
+      if i then
+        local kind = string.sub(ev, 1, i - 1)
+        local name = string.sub(ev, i + 1)
+        for _, h in ipairs(handlers[kind] or {}) do
+          if h.name == "*" or string.lower(tostring(h.name)) == string.lower(name) then
+            task.spawn(h.fn, name)
+          end
+        end
+      end
+      ev = __nextCodeEvent()
+    end
+    task.wait(0.05)
+  end
+end)
+`;
+async function startCodeScript(script, map) {
+  try {
+    const mod = await loadLuau();
+    const queue = [];
+    CODE_QUEUES.push(queue);
+    const state = await mod.LuauState.createAsync({
+      print: (...args) => console.log("[Luau " + (script.name || "Script") + "]", ...args),
+      __action: codeAction,
+      __nextCodeEvent: () => queue.length ? queue.shift() : "",
+      __registerClick: registerCodeClick,
+      __scriptName: script.name || "Script",
+      __scriptClass: script.class || "Script",
+    });
+    const boot = state.loadstring(LUAU_BOOTSTRAP, "=bootstrap", true);
+    await boot();
+    const code = String(script.code || "");
+    const wrapped = "task.spawn(function()\n" + code + "\nend)";
+    const fn = state.loadstring(wrapped, "=" + (script.name || "Code"), true);
+    await fn();
+    const tick = state.env.global.get("__tick");
+    let busy = false;
+    const timer = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try { await tick(0.05); } catch (e) { console.warn("[Luau " + (script.name || "Script") + "]", e); }
+      finally { busy = false; }
+    }, 50);
+    if (!map.__codeTimers) map.__codeTimers = [];
+    map.__codeTimers.push(timer);
+    await tick(0);
+  } catch (e) {
+    console.warn("[Luau] Couldn't start \"" + (script.name || "Code") + "\":", e);
+    try { fxToast("Luau error in " + (script.name || "Code") + " — see console"); } catch (_) {}
+  }
+}
+
 async function runScriptStack(blocks, map, ctl) {
   for (const block of blocks || []) {
     if (ctl && ctl.stop) return;
     if (!block || !block.type) continue;
-    if (block.type === "wait") {
+    if (block.type === "promptGamepass") {
+      await Gamepasses.prompt(block.args.passId);
+    } else if (block.type === "ifOwnsGamepass") {
+      const owned = await Gamepasses.check(block.args.passId);
+      await runScriptStack(owned ? block.body : block.elseBody, map, ctl);
+    } else if (block.type === "wait") {
       const seconds = Math.max(0, Math.min(60, guiNum(block.args.n)));
       await new Promise(resolve => setTimeout(resolve, seconds * 1000));
     } else if (block.type === "repeat") {
@@ -1619,10 +2596,7 @@ async function runScriptStack(blocks, map, ctl) {
     } else if (block.type === "setGuiTextTransparency") {
       setRuntimeProp(map, block.args.target, "TextTransparency", String(guiNum(block.args.n)));
     } else if (block.type === "scrollTo") {
-      const node = findRuntimeNode(map, block.args.target);
-      const el = node && guiLayerEl ? guiLayerEl.querySelector('[data-gid="' + node.id + '"]') : null;
-      const scroller = el && (el.querySelector(".ggScroll") || el);
-      if (scroller) { scroller.scrollLeft = Math.max(0, guiNum(block.args.x)); scroller.scrollTop = Math.max(0, guiNum(block.args.y)); }
+      scrollRuntimeGui(map, block.args.target, block.args.x, block.args.y);
     } else if (block.type === "partColor") {
       setPartColour(block.args.part, block.args.color);
     } else if (block.type === "partTrans") {
@@ -1731,6 +2705,241 @@ async function runScriptStack(blocks, map, ctl) {
       killPlayer();
     } else if (block.type === "respawn") {
       respawn();
+    } else if (block.type === "setVarSin") {
+      setScriptVar(map, block.args.var, String(Math.sin(guiNum(scriptVar(map, block.args.var2)))));
+    } else if (block.type === "setVarCos") {
+      setScriptVar(map, block.args.var, String(Math.cos(guiNum(scriptVar(map, block.args.var2)))));
+    } else if (block.type === "setVarSqrt") {
+      setScriptVar(map, block.args.var, String(Math.sqrt(Math.max(0, guiNum(scriptVar(map, block.args.var2))))));
+    } else if (block.type === "setVarPow") {
+      setScriptVar(map, block.args.var, String(Math.pow(guiNum(scriptVar(map, block.args.var2)), guiNum(block.args.n))));
+    } else if (block.type === "setVarMod") {
+      const m = guiNum(block.args.n);
+      setScriptVar(map, block.args.var, String(m === 0 ? 0 : guiNum(scriptVar(map, block.args.var2)) % m));
+    } else if (block.type === "setVarSign") {
+      const n = guiNum(scriptVar(map, block.args.var2));
+      setScriptVar(map, block.args.var, String(n > 0 ? 1 : n < 0 ? -1 : 0));
+    } else if (block.type === "setVarRoundTo") {
+      const n = Math.max(0, Math.min(6, Math.round(guiNum(block.args.n)))), f = Math.pow(10, n);
+      setScriptVar(map, block.args.var, String(Math.round(guiNum(scriptVar(map, block.args.var2)) * f) / f));
+    } else if (block.type === "setVarRandomInt") {
+      const a = Math.round(guiNum(block.args.min)), b = Math.round(guiNum(block.args.max));
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      setScriptVar(map, block.args.var, String(lo + Math.floor(Math.random() * (hi - lo + 1))));
+    } else if (block.type === "setVarDistanceParts") {
+      const a = PART_MESHES.get(block.args.part), b = PART_MESHES.get(block.args.part2);
+      setScriptVar(map, block.args.var, String(a && b ? a.position.distanceTo(b.position) : 0));
+    } else if (block.type === "setVarDistancePlayer") {
+      const m = PART_MESHES.get(block.args.part);
+      setScriptVar(map, block.args.var, String(m ? m.position.distanceTo(player.pos) : 0));
+    } else if (block.type === "setVarPlayerX") {
+      setScriptVar(map, block.args.var, String(Math.round(player.pos.x * 100) / 100));
+    } else if (block.type === "setVarPlayerY") {
+      setScriptVar(map, block.args.var, String(Math.round(player.pos.y * 100) / 100));
+    } else if (block.type === "setVarPlayerZ") {
+      setScriptVar(map, block.args.var, String(Math.round(player.pos.z * 100) / 100));
+    } else if (block.type === "setVarPartX" || block.type === "setVarPartY" || block.type === "setVarPartZ") {
+      const m = PART_MESHES.get(block.args.part);
+      const axis = block.type.slice(-1).toLowerCase();
+      setScriptVar(map, block.args.var, String(m ? Math.round(m.position[axis] * 100) / 100 : 0));
+    } else if (block.type === "setVarTime") {
+      setScriptVar(map, block.args.var, String(Math.round((performance.now() - FX_GAME0) / 10) / 100));
+    } else if (block.type === "setVarString") {
+      setScriptVar(map, block.args.var, scriptVar(map, block.args.var2) + String(block.args.text || ""));
+    } else if (block.type === "setVarLength") {
+      setScriptVar(map, block.args.var, String(String(scriptVar(map, block.args.var2)).length));
+    } else if (block.type === "waitRandom") {
+      const a = guiNum(block.args.min), b = guiNum(block.args.max);
+      const lo = Math.max(0, Math.min(a, b)), hi = Math.max(lo, Math.max(a, b));
+      await new Promise(resolve => setTimeout(resolve, (lo + Math.random() * (hi - lo)) * 1000));
+    } else if (block.type === "repeatUntil") {
+      for (let i = 0; i < 2000 && !(ctl && ctl.stop); i++) {
+        if (compareValues(scriptVar(map, block.args.var), block.args.value, block.args.op)) break;
+        await runScriptStack(block.body, map, ctl);
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+    } else if (block.type === "ifTouching") {
+      if (playerTouchingPart(block.args.part)) await runScriptStack(block.body, map, ctl);
+      else await runScriptStack(block.elseBody, map, ctl);
+    } else if (block.type === "ifPlayerNear") {
+      const m = PART_MESHES.get(block.args.part);
+      if (m && m.position.distanceTo(player.pos) <= Math.max(1, guiNum(block.args.n))) await runScriptStack(block.body, map, ctl);
+      else await runScriptStack(block.elseBody, map, ctl);
+    } else if (block.type === "after") {
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, guiNum(block.args.n)) * 1000));
+      await runScriptStack(block.body, map, ctl);
+    } else if (block.type === "toast") {
+      fxToast(block.args.text);
+    } else if (block.type === "setGuiColorVar") {
+      setRuntimeProp(map, block.args.target, "BackgroundColor3", scriptVar(map, block.args.var));
+    } else if (block.type === "setGuiTextColorVar") {
+      setRuntimeProp(map, block.args.target, "TextColor3", scriptVar(map, block.args.var));
+    } else if (block.type === "setGuiSizeVar") {
+      setRuntimeProp(map, block.args.target, "Size", guiNum(scriptVar(map, block.args.x)) + "," + guiNum(scriptVar(map, block.args.y)));
+    } else if (block.type === "setGuiPosVar") {
+      setRuntimeProp(map, block.args.target, "Position", guiNum(scriptVar(map, block.args.x)) + "," + guiNum(scriptVar(map, block.args.y)));
+    } else if (block.type === "tweenGuiVar") {
+      tweenRuntimeGui(block.args.target, guiNum(scriptVar(map, block.args.x)), guiNum(scriptVar(map, block.args.y)), block.args.n);
+    } else if (block.type === "setGuiRotationVar") {
+      setRuntimeProp(map, block.args.target, "Rotation", String(guiNum(scriptVar(map, block.args.var))));
+    } else if (block.type === "setGuiTextSizeVar") {
+      setRuntimeProp(map, block.args.target, "TextSize", String(guiNum(scriptVar(map, block.args.var))));
+    } else if (block.type === "pulseGui") {
+      const el = scriptElements(block.args.target)[0];
+      if (el) {
+        const times = Math.max(1, Math.min(20, Math.round(guiNum(block.args.times, 3))));
+        el.animate([{ transform: "scale(1)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }], { duration: 360, iterations: times });
+      }
+    } else if (block.type === "spawnRock") {
+      const n = spawnRuntimePart({ shape: 0, x: block.args.x, y: block.args.y, z: block.args.z, sx: block.args.size, sy: block.args.size, sz: block.args.size, color: block.args.color });
+      if (n) setScriptVar(map, block.args.var, n);
+    } else if (block.type === "spawnDebris") {
+      const names = [];
+      const count = Math.max(1, Math.min(100, Math.round(guiNum(block.args.count))));
+      for (let i = 0; i < count; i++) {
+        const n = spawnRuntimePart({ shape: Math.random() < .5 ? 0 : 1, x: guiNum(block.args.x) + (Math.random() - .5) * 8, y: guiNum(block.args.y) + Math.random() * 12, z: guiNum(block.args.z) + (Math.random() - .5) * 8, sx: block.args.size, sy: block.args.size, sz: block.args.size, color: block.args.color });
+        if (n) names.push(n);
+      }
+      setScriptVar(map, block.args.var, names.join(","));
+    } else if (block.type === "spawnMeteor") {
+      fxMeteor(guiNum(block.args.x), guiNum(block.args.z), guiNum(block.args.size), block.args.color, guiNum(block.args.damage));
+    } else if (block.type === "explodeAt") {
+      fxExplosion(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z), guiNum(block.args.radius), guiNum(block.args.force));
+    } else if (block.type === "explodePart") {
+      const m = PART_MESHES.get(block.args.part);
+      if (m) fxExplosion(m.position.x, m.position.y, m.position.z, guiNum(block.args.radius), guiNum(block.args.force));
+    } else if (block.type === "pushPlayer") {
+      player.vel.x += guiNum(block.args.x); player.vel.y += guiNum(block.args.y); player.vel.z += guiNum(block.args.z);
+    } else if (block.type === "pushPart") {
+      fxPushPart(block.args.part, block.args.x, block.args.y, block.args.z);
+    } else if (block.type === "setPartVelocity") {
+      fxPushPart(block.args.part, block.args.x, block.args.y, block.args.z);
+    } else if (block.type === "renamePart") {
+      const m = PART_MESHES.get(block.args.part);
+      const next = String(block.args.text || "Part").slice(0, 40);
+      if (m && next) {
+        PART_MESHES.set(next, m);
+        const info = PART_INFO.get(block.args.part); if (info) PART_INFO.set(next, info);
+      }
+    } else if (block.type === "setPartGlow") {
+      fxGlowPart(block.args.part, !/^(false|0|no|off|)$/i.test(String(block.args.on || "")));
+    } else if (block.type === "deletePartsNear") {
+      const x = guiNum(block.args.x), y = guiNum(block.args.y), z = guiNum(block.args.z), r = Math.max(1, guiNum(block.args.radius));
+      for (const [name, m] of [...PART_MESHES]) {
+        if (m.position.distanceTo(new THREE.Vector3(x, y, z)) <= r) destroyRuntimePart(name);
+      }
+    } else if (block.type === "spawnWater" || block.type === "spawnLava") {
+      const lava = block.type === "spawnLava";
+      const n = spawnRuntimePart({ shape: 1, x: block.args.x, y: block.args.y, z: block.args.z, sx: block.args.sx, sy: block.args.sy, sz: block.args.sz, color: lava ? "#ff5a1f" : "#2f86c9" });
+      if (n) {
+        const m = PART_MESHES.get(n);
+        const mats = m && (Array.isArray(m.material) ? m.material : [m.material]);
+        for (const mat of mats || []) {
+          if (!mat) continue;
+          mat.transparent = true; mat.opacity = lava ? .85 : .55; mat.depthWrite = false;
+          if (lava && mat.emissive) { mat.emissive.setHex(0xff5a1f); mat.emissiveIntensity = .9; }
+          mat.needsUpdate = true;
+        }
+        setScriptVar(map, block.args.var, n);
+        setPartCollide(n, false);
+      }
+    } else if (block.type === "attachLight") {
+      const m = PART_MESHES.get(block.args.part);
+      if (m) {
+        const c = parseInt(String(block.args.color || "#ffcc66").replace("#", ""), 16);
+        const light = new THREE.PointLight(Number.isFinite(c) ? c : 0xffcc66, Math.max(0, guiNum(block.args.n)), Math.max(1, guiNum(block.args.radius)));
+        m.add(light);
+      }
+    } else if (block.type === "spawnParticleBurst") {
+      fxParticleBurst(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z), block.args.color, guiNum(block.args.count), guiNum(block.args.speed), guiNum(block.args.size), guiNum(block.args.life), guiNum(block.args.gravity));
+    } else if (block.type === "spawnFallingPart") {
+      const n = fxFallingPart(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z), guiNum(block.args.size), block.args.color, guiNum(block.args.vx), guiNum(block.args.vy), guiNum(block.args.vz), guiNum(block.args.damage));
+      if (n) setScriptVar(map, block.args.var, n);
+    } else if (block.type === "spawnBeam") {
+      fxBeam(block.args.x, block.args.y, block.args.z, block.args.x2, block.args.y2, block.args.z2, block.args.color, block.args.seconds);
+    } else if (block.type === "pushPartsNear") {
+      const x = guiNum(block.args.x), y = guiNum(block.args.y), z = guiNum(block.args.z), r = Math.max(1, guiNum(block.args.radius)), f = guiNum(block.args.force);
+      for (const [name, m] of [...PART_MESHES]) {
+        const dx = m.position.x - x, dy = m.position.y - y, dz = m.position.z - z;
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > r || d < 1e-4) continue;
+        fxPushPart(name, dx / d * f, dy / d * f + 2, dz / d * f, .7);
+      }
+    } else if (block.type === "damageNear") {
+      fxDamageNear(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z), guiNum(block.args.radius), guiNum(block.args.damage));
+    } else if (block.type === "addLight") {
+      addRuntimeLight(block.args.part, block.args.type, block.args.color, guiNum(block.args.brightness), guiNum(block.args.range), block.args.face, guiNum(block.args.angle));
+    } else if (block.type === "setLight") {
+      setRuntimeLightProp(block.args.part, block.args.prop, block.args.value);
+    } else if (block.type === "removeLight") {
+      removeRuntimeLights(block.args.part);
+    } else if (block.type === "shakeScreen") {
+      fxShakeScreen(guiNum(block.args.n), guiNum(block.args.seconds));
+    } else if (block.type === "flashScreen") {
+      fxFlashScreen(block.args.color, guiNum(block.args.seconds));
+    } else if (block.type === "setFog") {
+      fxFog(block.args.color, guiNum(block.args.near), guiNum(block.args.far));
+    } else if (block.type === "setSky") {
+      fxSky(block.args.color);
+    } else if (block.type === "lightningAt") {
+      fxLightning(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z), guiNum(block.args.damage));
+    } else if (block.type === "meteorShower") {
+      const count = Math.max(1, Math.min(80, Math.round(guiNum(block.args.count))));
+      const dur = Math.max(1, guiNum(block.args.seconds)) * 1000;
+      for (let i = 0; i < count; i++) {
+        fxLater(() => fxMeteor(guiNum(block.args.x) + (Math.random() - .5) * guiNum(block.args.radius) * 2, guiNum(block.args.z) + (Math.random() - .5) * guiNum(block.args.radius) * 2, 3, "#ff7a2f", guiNum(block.args.damage)), Math.random() * dur);
+      }
+    } else if (block.type === "earthquake") {
+      const secs = Math.max(.5, guiNum(block.args.seconds)), str = guiNum(block.args.strength);
+      fxShakeScreen(str, secs);
+      const end = performance.now() + secs * 1000;
+      const timer = fxEvery(() => { if (performance.now() > end) { fxClearOne(timer); return; } fxShakeScreen(str * .6, .25); }, 700);
+    } else if (block.type === "tornado") {
+      fxTornado(guiNum(block.args.x), guiNum(block.args.z), guiNum(block.args.seconds), guiNum(block.args.strength));
+    } else if (block.type === "flood") {
+      fxFlood(guiNum(block.args.height), guiNum(block.args.seconds), false);
+    } else if (block.type === "lavaRise") {
+      fxFlood(guiNum(block.args.height), guiNum(block.args.seconds), true);
+    } else if (block.type === "tsunami") {
+      fxTsunami(guiNum(block.args.x), guiNum(block.args.z), guiNum(block.args.height), guiNum(block.args.speed), guiNum(block.args.damage));
+    } else if (block.type === "rain") {
+      fxRainSnow("rain", guiNum(block.args.seconds), guiNum(block.args.intensity));
+    } else if (block.type === "snow") {
+      fxRainSnow("snow", guiNum(block.args.seconds), guiNum(block.args.intensity));
+    } else if (block.type === "fireAt") {
+      fxFireSmoke(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z), guiNum(block.args.seconds), guiNum(block.args.size), false);
+    } else if (block.type === "smokeAt") {
+      fxFireSmoke(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z), guiNum(block.args.seconds), guiNum(block.args.size), true);
+    } else if (block.type === "wind") {
+      fxWind(block.args.x, block.args.z, guiNum(block.args.seconds), guiNum(block.args.strength));
+    } else if (block.type === "debrisStorm") {
+      const count = Math.max(1, Math.min(200, Math.round(guiNum(block.args.count))));
+      const dur = Math.max(1, guiNum(block.args.seconds)) * 1000;
+      for (let i = 0; i < count; i++) fxLater(() => fxDebris(player.pos.x, 2, player.pos.z, 1, 1.5, "#9a8f80"), Math.random() * dur);
+    } else if (block.type === "storm") {
+      fxStorm(guiNum(block.args.seconds), guiNum(block.args.intensity));
+    } else if (block.type === "blackout") {
+      fxBlackout(guiNum(block.args.seconds));
+    } else if (block.type === "resetWeather") {
+      fxReset();
+    } else if (block.type === "launchPlayer") {
+      player.vel.set(guiNum(block.args.x), guiNum(block.args.y), guiNum(block.args.z));
+    } else if (block.type === "freezePlayer") {
+      const old = CFG.WALK_SPEED;
+      CFG.WALK_SPEED = 0;
+      setTimeout(() => { CFG.WALK_SPEED = old; }, Math.max(.1, guiNum(block.args.seconds)) * 1000);
+    } else if (block.type === "setInvisible") {
+      me.avatar.group.visible = /^(false|0|no|off|)$/i.test(String(block.args.on || ""));
+    } else if (block.type === "setFov") {
+      camera.fov = Math.max(20, Math.min(140, guiNum(block.args.n)));
+      camera.updateProjectionMatrix();
+    } else if (block.type === "damageOverTime" || block.type === "healOverTime") {
+      const amount = guiNum(block.args.n), secs = Math.max(1, guiNum(block.args.seconds));
+      let left = Math.round(secs);
+      const timer = fxEvery(() => {
+        if (left-- <= 0) { fxClearOne(timer); return; }
+        if (block.type === "damageOverTime") damagePlayer(amount); else healPlayer(amount);
+      }, 1000);
     } else if (block.type === "print") {
       console.log("[Triancle script]", block.args.text);
     }
@@ -1751,23 +2960,34 @@ function runScripts(map) {
   DEATH_HANDLERS.length = 0;
   RESPAWN_HANDLERS.length = 0;
   PROMPT_HANDLERS.length = 0;
+  CODE_QUEUES.length = 0;
+  CODE_TOUCH_INSIDE.clear();
+  CODE_CLICK_TARGETS.clear();
+  if (map.__codeTimers) { for (const t of map.__codeTimers) clearInterval(t); map.__codeTimers = []; }
   if (!map.vars || typeof map.vars !== "object" || Array.isArray(map.vars)) map.vars = {};
+  if (map.__gamepassListener) window.removeEventListener("triancle-gamepass-purchased", map.__gamepassListener);
+  map.__gamepassHandlers = [];
+  map.__gamepassListener = event => {
+    for (const handler of map.__gamepassHandlers) if (handler.id.toLowerCase() === event.detail.id) handler.fire();
+  };
+  window.addEventListener("triancle-gamepass-purchased", map.__gamepassListener);
   const scripts = [];
   (function walk(list) {
     for (const node of list || []) {
-      if (node.class === "Script" || node.class === "LocalScript") scripts.push(node);
+      if ((node.class === "Script" || node.class === "LocalScript") && !node.plugin) scripts.push(node);
       if (node.children) walk(node.children);
     }
   })(map.gui);
   (function walk(list) {
-    for (const node of list || []) if (node.class === "Script" || node.class === "LocalScript") scripts.push(node);
+    for (const node of list || []) if ((node.class === "Script" || node.class === "LocalScript") && !node.plugin) scripts.push(node);
   })(map.workspaceScripts);
   (function walk(list) {
-    for (const node of list || []) if (node.class === "Script" || node.class === "LocalScript") scripts.push(node);
+    for (const node of list || []) if ((node.class === "Script" || node.class === "LocalScript") && !node.plugin) scripts.push(node);
   })(map.replicatedStorage);
 
   const ordered = scripts.filter(s => s.class === "Script").concat(scripts.filter(s => s.class === "LocalScript"));
   for (const script of ordered) {
+    if (script.mode === "code") { startCodeScript(script, map); continue; }
     const blocks = script.blocks || [];
     if (!blocks.length) continue;
     const hat = blocks[0].type;
@@ -1805,6 +3025,10 @@ function runScripts(map) {
     }
     if (hat === "onVarChanged") {
       VAR_CHANGE_HANDLERS.push({ map, var: blocks[0].args && blocks[0].args.var, timer: 0, fire });
+      continue;
+    }
+    if (hat === "onGamepassPurchased") {
+      map.__gamepassHandlers.push({ id: String(blocks[0].args && blocks[0].args.passId || ""), fire });
       continue;
     }
     if (hat === "onDeath") { DEATH_HANDLERS.push({ fire }); continue; }
@@ -1846,10 +3070,11 @@ function buildWorld(g) {
   if (g.id === "baseplate") buildBaseplateWorld();
   else if (g.id === "sharknado") buildMapWorld({ spawn: [0, 3, 0], parts: SHARK_MAP.parts.concat([SHARK_MAP.base]) });
   else buildMapWorld(g.map);
+  setupRuntimeLights((g.map && g.map.lights) || []);
   buildRuntimeGui(g);
   const guiMap = (g && g.map) || {};
   setupPrompts(guiMap);
-  setTimeout(() => runScripts(guiMap), 80);
+  Gamepasses.start(g.id, window.__PLAYTEST__).then(() => setTimeout(() => runScripts(guiMap), 80));
   player.pos.copy(SPAWN); player.prev.copy(SPAWN); player.health = player.maxHealth || 100; paintVitals(); hideVitals();
 }
 
@@ -2903,6 +4128,7 @@ function killPlayer() {
   paintVitals();
   showVitals();
   for (const h of DEATH_HANDLERS) h.fire();
+  codePush("death", "player");
 }
 
 function respawn() {
@@ -2920,6 +4146,7 @@ function respawn() {
   paintVitals();
   hideVitals();
   for (const h of RESPAWN_HANDLERS) h.fire();
+  codePush("respawn", "player");
 }
 
 ;
@@ -3404,7 +4631,7 @@ function frame(now) {
   acc += dt;
   while (acc >= FIXED) { physicsStep(FIXED); acc -= FIXED; }
   const alpha = acc / FIXED;
-  if (TOUCH_HANDLERS.length) checkTouchScripts();
+  if (TOUCH_HANDLERS.length || CODE_QUEUES.length) checkTouchScripts();
 
   animate(dt);
 
@@ -3555,7 +4782,7 @@ function presenceInfo() { return { name: myName, colors: myColors, items: WEAR.m
 
 const authEl = $("auth");
 function uiAuthOpen() { return authEl.classList.contains("open"); }
-function uiOpen() { return uiAuthOpen() || menuOpen; }
+function uiOpen() { return uiAuthOpen() || menuOpen || Gamepasses.isOpen(); }
 function freeMouse() {                          // popups need a normal cursor: let go of the mouse (shift lock stays ON and comes back after)
   for (const k in keys) keys[k] = false;
   if (document.pointerLockElement) document.exitPointerLock();
@@ -3698,7 +4925,9 @@ async function onSignedIn(user) {
   await loadBadgeDefs();
   await getBadges([user.id]);
   acctUI();
+  if (pendingGroupJoin) { const gid = pendingGroupJoin; pendingGroupJoin = null; joinGroup(gid); }
   loadWallet(); loadInventory(); loadNotifs();
+  if (typeof loadFavorites === "function") loadFavorites();
   if (!$("tabShop").hidden) renderShop();
   if (failed) saveStatus("Couldn't load your save (is the SQL set up?)");
   else if (!loaded) { saveStatus("Saving…"); await doSave(); }      // brand-new account: keep the colours you already picked
@@ -3943,7 +5172,7 @@ function startGame(web) {
 function openGamePage(id) {
   curGame = GAMES.find(g => g.id === id) || GAMES[0]; fillGamePage();
   prevOn = false;
-  for (const s of document.querySelectorAll(".tabsec")) s.hidden = true; $("pageItem").hidden = true; $("pageGame").hidden = false;
+  for (const s of document.querySelectorAll(".tabsec")) s.hidden = true; $("pageItem").hidden = true; $("pageGroup").hidden = true; $("pageGame").hidden = false;
   playIn($("pageGame"));
   routeSet("game", id);
 }
@@ -4043,12 +5272,60 @@ function gameCardHtml(g, extraClass) {
     '<span class="gcArt" style="--accent:' + gameAccent(g) + '">' +
       (art ? '<img class="gcImg" alt="" src="' + gesc(art) + '">' : '<span class="gcFallback">' + gesc(gameInitials(gv(g, "name"))) + '</span>') +
       (icon ? '<img class="gcIcon" alt="" src="' + gesc(icon) + '">' : "") +
+      (typeof isFav === "function" && isFav(g.id) ? '<span class="gcFav" title="Favorite">★</span>' : "") +
       '<span class="gcTag' + (g.custom ? "" : " gcTagOff") + '">' + (g.custom ? "Community" : "Official") + '</span>' +
     '</span>' +
     '<span class="gcName">' + gesc(gv(g, "name")) + '</span>' +
     '<span class="gcBy">by ' + gesc(gv(g, "by")) + '</span>' +
   '</button>';
 }
+
+/* ---- favorites ---- */
+const FAV_LS = "triangle_favorites";
+let FAV = new Set();
+try { const v = JSON.parse(localStorage.getItem(FAV_LS) || "[]"); if (Array.isArray(v)) FAV = new Set(v.filter(x => typeof x === "string")); } catch (_) {}
+function isFav(id) { return FAV.has(id); }
+function saveFavLocal() { try { localStorage.setItem(FAV_LS, JSON.stringify([...FAV])); } catch (_) {} }
+function renderFavShelf(forceHide) {
+  const wrap = $("gamesFavWrap"), shelf = $("gamesFav");
+  if (!wrap || !shelf) return;
+  const fav = [...FAV].map(id => GAMES.find(g => g.id === id && !hiddenGames.has(g.id))).filter(Boolean);
+  wrap.hidden = !fav.length || !!forceHide;
+  if (!wrap.hidden) shelf.innerHTML = fav.map(g => gameCardHtml(g, "gcWide")).join("");
+}
+async function loadFavorites() {
+  renderFavShelf();
+  const sb = getSB(); if (!sb || !acct.user) return;
+  try {
+    const r = await sb.from("game_favorites").select("game_id").eq("user_id", acct.user.id);
+    if (r.error) return;
+    const cloud = new Set((r.data || []).map(x => x.game_id).filter(Boolean));
+    if (cloud.size) {
+      FAV = cloud;
+      saveFavLocal();
+    } else {
+      const add = [...FAV];
+      if (add.length) await sb.from("game_favorites").upsert(add.map(id => ({ user_id: acct.user.id, game_id: id })), { onConflict: "user_id,game_id" });
+    }
+    renderGamesPage(); if (window.refreshFav) window.refreshFav();
+  } catch (_) {}
+}
+function toggleFavorite(id) {
+  if (!id) return;
+  const on = !FAV.has(id);
+  if (on) FAV.add(id); else FAV.delete(id);
+  saveFavLocal();
+  renderGamesPage();
+  if (window.refreshFav) window.refreshFav();
+  const sb = getSB();
+  if (sb && acct.user) {
+    const q = on
+      ? sb.from("game_favorites").upsert({ user_id: acct.user.id, game_id: id }, { onConflict: "user_id,game_id" })
+      : sb.from("game_favorites").delete().eq("user_id", acct.user.id).eq("game_id", id);
+    try { q.then(() => {}, () => {}); } catch (_) {}
+  }
+}
+
 function featuredGame() {
   for (const id of recentGameIds()) { const hit = GAMES.find(g => g.id === id && !hiddenGames.has(g.id)); if (hit) return hit; }
   return visibleGames().find(g => g.id === "baseplate") || visibleGames()[0];
@@ -4093,6 +5370,7 @@ function renderGamesPage() {
     recentWrap.hidden = !recents.length || !!q;
     if (!recentWrap.hidden) $("gamesRecent").innerHTML = recents.map(g => gameCardHtml(g, "gcWide")).join("");
   }
+  renderFavShelf(!!q);
   listEl.innerHTML = list.map(g => gameCardHtml(g)).join("");
   const empty = $("gamesEmpty");
   if (empty) {
@@ -4101,6 +5379,179 @@ function renderGamesPage() {
   }
   const count = $("gamesCount"); if (count) count.textContent = list.length === 1 ? "1 game" : list.length + " games";
 }
+
+/* ---- Create dashboard lives in js/ui/create.js ---- */
+if ($("gamesMine")) $("gamesMine").addEventListener("click", () => showTab("create"));
+if ($("gamesStudio")) $("gamesStudio").addEventListener("click", () => { location.href = "studio.html"; });
+/* ---- Groups ---- */
+const GROUP_LS = "triangle_groups_cache";
+const GROUPS = { rows: [], members: [], loaded: false, ok: true };
+let pendingGroupJoin = null;
+function groupMembers(id) { return GROUPS.members.filter(m => m.group_id === id); }
+function groupCount(id) { return groupMembers(id).length; }
+function groupMine(id) { return !!(acct.user && groupMembers(id).some(m => m.user_id === acct.user.id)); }
+function groupOwner(id) { const g = GROUPS.rows.find(x => x.id === id); return !!(g && acct.user && g.owner_id === acct.user.id); }
+function groupName(id) { const p = SOC.cache.get(id); return p ? p.username : "Player"; }
+function groupLink(id) { return location.origin + location.pathname + "#/group/" + encodeURIComponent(id); }
+function paintGroupBal() { const n = $("grpBalN"); if (n) n.textContent = WAL.bal == null ? "?" : Number(WAL.bal).toLocaleString(); }
+async function loadGroups(force) {
+  const sb = getSB(); if (!sb) return;
+  if (GROUPS.loaded && !force) return;
+  try {
+    const r = await sb.from("groups").select("id,name,description,owner_id,created_at").order("created_at", { ascending: false });
+    if (r.error) throw r.error;
+    const m = await sb.from("group_members").select("group_id,user_id,role");
+    GROUPS.rows = r.data || [];
+    GROUPS.members = m.error ? [] : (m.data || []);
+    GROUPS.ok = true; GROUPS.loaded = true;
+    const ids = [...new Set(GROUPS.rows.map(g => g.owner_id).concat(GROUPS.members.map(x => x.user_id)))];
+    if (ids.length) await getProfiles(ids, true);
+    renderGroups();
+  } catch (_) {
+    GROUPS.ok = false;
+    const empty = $("groupsEmpty");
+    if (empty) { empty.hidden = false; empty.textContent = "Couldn't load groups. Run supabase_groups.sql in Supabase once."; }
+  }
+}
+function renderGroups() {
+  const box = $("groupsList"), empty = $("groupsEmpty");
+  if (!box) return;
+  paintGroupBal();
+  if (!GROUPS.ok) { if (empty) { empty.hidden = false; empty.textContent = "Couldn't load groups. Run supabase_groups.sql in Supabase once."; } box.innerHTML = ""; return; }
+  if (!GROUPS.rows.length) { box.innerHTML = ""; if (empty) { empty.hidden = false; empty.textContent = "No groups yet. Create the first one."; } return; }
+  if (empty) empty.hidden = true;
+  box.innerHTML = GROUPS.rows.map(g => {
+    const mine = groupMine(g.id);
+    return '<div class="groupCard" data-group="' + gesc(g.id) + '">'
+      + '<div class="groupCardTop"><span class="groupAvatar">' + gesc(gameInitials(g.name)) + '</span><div class="groupCardTitle"><h4>' + gesc(g.name) + '</h4><span class="muted">' + groupCount(g.id) + ' member' + (groupCount(g.id) === 1 ? '' : 's') + '</span></div></div>'
+      + '<p class="groupDesc">' + gesc(g.description || "No description yet.") + '</p>'
+      + '<div class="groupMeta">Owner <b>' + gesc(groupName(g.owner_id)) + '</b>' + (mine ? ' · <span class="groupJoined">Joined</span>' : '') + '</div>'
+      + '<div class="groupBtns"><button class="btnG" type="button" data-group-open="' + gesc(g.id) + '">Open</button>'
+      + (mine ? '' : '<button class="btnP" type="button" data-group-join="' + gesc(g.id) + '">Join</button>') + '</div></div>';
+  }).join("");
+}
+async function joinGroup(id) {
+  if (!acct.user) { pendingGroupJoin = id; openAuth("login"); return; }
+  const sb = getSB(); if (!sb || !id) return;
+  const msg = $("grpPageMsg") || $("grpMsg");
+  if (msg) msg.textContent = "Joining…";
+  try {
+    const r = await sb.rpc("join_group", { p_group: id });
+    if (r.error) throw r.error;
+    GROUPS.loaded = false; await loadGroups(true);
+    await loadWallet(); paintGroupBal();
+    if (!$("pageGroup").hidden) openGroupPage(id);
+    if (msg) msg.textContent = "You joined the group.";
+  } catch (e) {
+    if (msg) msg.textContent = /group_not_found/.test(String(e && e.message)) ? "That group doesn't exist." : "Couldn't join. Run supabase_groups.sql once.";
+  }
+}
+async function leaveGroup(id) {
+  const sb = getSB(); if (!sb || !id) return;
+  if (!(await uiConfirm("Leave this group?", "Leave"))) return;
+  try {
+    const r = await sb.rpc("leave_group", { p_group: id });
+    if (r.error) throw r.error;
+    GROUPS.loaded = false; await loadGroups(true);
+    openGroupPage(id);
+  } catch (e) {
+    const m = $("grpPageMsg"); if (m) m.textContent = /owner_cannot_leave/.test(String(e && e.message)) ? "The owner can't leave. Delete the group instead." : "Couldn't leave the group.";
+  }
+}
+async function deleteGroup(id) {
+  const sb = getSB(); if (!sb || !id) return;
+  if (!(await uiConfirm("Delete this group for everyone?", "Delete", true))) return;
+  try {
+    const r = await sb.rpc("delete_group", { p_group: id });
+    if (r.error) throw r.error;
+    GROUPS.loaded = false; await loadGroups(true);
+    showTab("groups");
+  } catch (_) { const m = $("grpPageMsg"); if (m) m.textContent = "Couldn't delete the group."; }
+}
+async function createGroup() {
+  if (!acct.user) { openAuth("login"); return; }
+  const name = ($("grpNameIn") && $("grpNameIn").value || "").trim();
+  const desc = ($("grpDescIn") && $("grpDescIn").value || "").trim();
+  const msg = $("grpMsg");
+  if (name.length < 3) { if (msg) msg.textContent = "Group name: 3-30 characters."; return; }
+  const sb = getSB(); if (!sb) return;
+  const btn = $("grpCreate"); if (btn) btn.disabled = true;
+  if (msg) msg.textContent = "Creating…";
+  try {
+    const r = await sb.rpc("create_group", { p_name: name, p_description: desc });
+    if (r.error) throw r.error;
+    const id = r.data;
+    GROUPS.loaded = false;
+    await loadWallet(); paintGroupBal(); await loadGroups(true);
+    if ($("grpNameIn")) $("grpNameIn").value = "";
+    if ($("grpDescIn")) $("grpDescIn").value = "";
+    if ($("groupCreate")) $("groupCreate").hidden = true;
+    if (msg) msg.textContent = "";
+    openGroupPage(id);
+  } catch (e) {
+    const m = String(e && e.message || "");
+    if (msg) msg.textContent = /insufficient_funds/.test(m) ? "You need 100 Shapes to create a group."
+      : /invalid_name/.test(m) ? "Group name: 3-30 characters."
+      : "Couldn't create the group. Run supabase_groups.sql once.";
+  } finally { if (btn) btn.disabled = false; }
+}
+async function openGroupPage(id) {
+  const sb = getSB(); if (!sb || !id) return;
+  let g = GROUPS.rows.find(x => x.id === id);
+  if (!g) {
+    const r = await sb.from("groups").select("id,name,description,owner_id,created_at").eq("id", id).maybeSingle();
+    if (r.error || !r.data) { uiAlert("That group doesn't exist."); showTab("groups"); return; }
+    g = r.data; GROUPS.rows.push(g);
+  }
+  const members = (await sb.from("group_members").select("group_id,user_id,role").eq("group_id", id)).data || [];
+  GROUPS.members = GROUPS.members.filter(m => m.group_id !== id).concat(members);
+  await getProfiles([g.owner_id].concat(members.map(m => m.user_id)), true);
+  $("grpTitle").textContent = g.name;
+  const ownerName = groupName(g.owner_id);
+  $("grpOwner").textContent = "Created by " + ownerName;
+  $("grpOwnerName").textContent = ownerName;
+  $("grpAbout").textContent = g.description || "No description yet.";
+  $("grpBadge").textContent = String(g.name || "G").trim().split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase() || "G";
+  $("grpPageMsg").textContent = "";
+  const mine = members.some(m => acct.user && m.user_id === acct.user.id);
+  const owner = acct.user && g.owner_id === acct.user.id;
+  $("grpJoin").hidden = mine;
+  $("grpJoin").onclick = () => joinGroup(id);
+  $("grpLeave").hidden = !mine || owner;
+  $("grpLeave").onclick = () => leaveGroup(id);
+  $("grpDelete").hidden = !owner;
+  $("grpDelete").onclick = () => deleteGroup(id);
+  $("grpCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(groupLink(id)); $("grpPageMsg").textContent = "Invite link copied."; }
+    catch (_) { $("grpPageMsg").textContent = groupLink(id); }
+  };
+  $("grpMemberCount").textContent = String(members.length);
+  $("grpMemberList").innerHTML = members.map(m => {
+    const p = SOC.cache.get(m.user_id) || {};
+    return '<div class="groupMember"><img alt="" data-pid="' + gesc(m.user_id) + '" src="' + thumb(p.body_colors || {}, "face", m.user_id) + '">'
+      + '<div class="gmInfo"><b data-pid="' + gesc(m.user_id) + '">' + gesc(p.username || "Player") + '</b><span class="gmRole">' + (m.role === "owner" ? "Owner" : "Member") + '</span></div></div>';
+  }).join("");
+  for (const s of document.querySelectorAll(".tabsec")) s.hidden = true;
+  $("pageGame").hidden = true; $("pageItem").hidden = true; $("pageGroup").hidden = true;
+  $("pageGroup").hidden = false;
+  playIn($("pageGroup"));
+  routeSet("group", id);
+}
+$("groupsList").addEventListener("click", e => {
+  const open = e.target.closest("[data-group-open]"); if (open) { openGroupPage(open.dataset.groupOpen); return; }
+  const join = e.target.closest("[data-group-join]"); if (join) joinGroup(join.dataset.groupJoin);
+});
+if ($("grpNew")) $("grpNew").addEventListener("click", () => {
+  if (!acct.user) { openAuth("login"); return; }
+  const f = $("groupCreate"); if (f) f.hidden = !f.hidden;
+  loadWallet().then(paintGroupBal);
+  if (f && !f.hidden) setTimeout(() => $("grpNameIn").focus(), 40);
+});
+if ($("grpCancel")) $("grpCancel").addEventListener("click", () => { $("groupCreate").hidden = true; });
+if ($("grpCreate")) $("grpCreate").addEventListener("click", createGroup);
+if ($("grpBack")) $("grpBack").addEventListener("click", () => showTab("groups"));
+for (const id of ["grpNameIn", "grpDescIn"]) if ($(id)) $(id).addEventListener("keydown", e => e.stopPropagation());
+
 $("tabGames").addEventListener("click", e => {
   const play = e.target.closest("[data-games-play]");
   if (play) { const g = GAMES.find(x => x.id === play.dataset.gamesPlay); if (g) { curGame = g; startGame(); } return; }
@@ -4448,12 +5899,12 @@ for (const b of document.querySelectorAll("#gpTabs button")) b.addEventListener(
   $("gpAbout").hidden = !ab; $("gpControls").hidden = ab;
   playIn(ab ? $("gpAbout") : $("gpControls"));
 });
-(function () {                                                    // Favorite is remembered on this device; Share copies the page link
-  const fav = $("gpFav"), keyOf = () => "triangle_fav_" + curGame.id;
+(function () {                                                    // Favorites show in their own shelf; Share copies the page link
+  const fav = $("gpFav");
   const paint = on => { fav.classList.toggle("on", on); fav.textContent = on ? "Favorited" : "Favorite"; };
-  window.refreshFav = () => { try { paint(localStorage.getItem(keyOf()) === "1"); } catch (_) { paint(false); } };
+  window.refreshFav = () => paint(isFav(curGame.id));
   window.refreshFav();
-  fav.addEventListener("click", () => { const on = !fav.classList.contains("on"); paint(on); try { localStorage.setItem(keyOf(), on ? "1" : "0"); } catch (_) {} });
+  fav.addEventListener("click", () => toggleFavorite(curGame.id));
   $("gpShare").addEventListener("click", async () => {
     const b = $("gpShare");
     try { await navigator.clipboard.writeText(location.href.split("#")[0]); b.textContent = "Link copied"; } catch (_) { b.textContent = "Couldn't copy"; }
@@ -4551,21 +6002,25 @@ function prevLoop(now) {
 /* ---- js/ui/tabs.js ---- */
 "use strict";
 
-const SECID = { ugc: "tabUgc", home: "tabHome", games: "tabGames", avatar: "tabAvatar", friends: "tabFriends", profile: "tabProfile", shop: "tabShop", players: "tabPlayers", owner: "tabOwner", settings: "tabSettings", transactions: "tabTransactions" };
-function showTab(name) {
+const SECID = { ugc: "tabUgc", home: "tabHome", games: "tabGames", create: "tabCreate", mygames: "tabCreate", avatar: "tabAvatar", friends: "tabFriends", groups: "tabGroups", profile: "tabProfile", shop: "tabShop", players: "tabPlayers", owner: "tabOwner", settings: "tabSettings", transactions: "tabTransactions" };
+function showTab(name, createId) {
+  if (name === "mygames") name = "create";
   if (name === "owner" && !isOwner()) name = "home";
   if (name === "ugc" && !canUgc()) name = "home";
   for (const b of document.querySelectorAll("#hTabs button")) b.classList.toggle("on", b.dataset.tab === name);
-  $("pageGame").hidden = true; $("pageItem").hidden = true;
+  $("pageGame").hidden = true; $("pageItem").hidden = true; $("pageGroup").hidden = true;
   try { hdrAv(); } catch (_) {}                                    // keep the corner picture in step with your avatar
   for (const s of document.querySelectorAll(".tabsec")) s.hidden = s.id !== SECID[name];
   prevOn = name === "avatar"; document.body.classList.toggle("avWide", prevOn);
+  document.body.classList.toggle("createWide", name === "create");
   document.body.classList.toggle("shopWide", name === "shop"); document.body.classList.toggle("onHome", name === "home");
   ugOn = name === "ugc";
   playIn($(SECID[name]));
   if (prevOn) { openColors(); if (!prevRunning) { prevRunning = true; requestAnimationFrame(prevLoop); } }
   if (name === "home") renderHome();
   if (name === "games") renderGamesPage();
+  if (name === "create") renderCreate(createId);
+  if (name === "groups") { renderGroups(); loadGroups(); loadWallet().then(paintGroupBal); }
   if (name === "friends") renderFriends();
   if (name === "players") renderPlayers(true);
   if (name === "owner") { renderOwner(); renderOwnerGames(); if (typeof renderOwnerItems === "function") renderOwnerItems(); }
@@ -4576,7 +6031,7 @@ function showTab(name) {
   if (name === "transactions") { TX.page = 0; renderTransactions(); }
   if (name === "profile") renderProfile(SOC.viewId || (acct.user && acct.user.id));
   if (name !== "profile") SOC.viewId = null;
-  routeSet(name, name === "profile" ? (SOC.viewId || "") : "");
+  routeSet(name, name === "profile" ? (SOC.viewId || "") : name === "create" ? (createId || "") : "");
 }
 for (const b of document.querySelectorAll("#hTabs button")) b.addEventListener("click", () => showTab(b.dataset.tab));
 
@@ -4585,7 +6040,7 @@ for (const b of document.querySelectorAll("#hTabs button")) b.addEventListener("
      #/home  #/games  #/shop  #/avatar  #/friends  #/players  #/profile/<id>
      #/settings  #/transactions  #/ugc  #/owner  #/item/<id>  #/game/<id>
    Tab clicks push a new history entry, so Back / Forward work too. */
-const ROUTE_TABS = new Set(["home", "games", "shop", "avatar", "friends", "players", "profile", "settings", "transactions", "ugc", "owner", "item", "game"]);
+const ROUTE_TABS = new Set(["home", "games", "create", "mygames", "shop", "avatar", "friends", "groups", "players", "profile", "settings", "transactions", "ugc", "owner", "item", "game", "group"]);
 let routeLock = false, routeCurrent = "#/home";
 const routeHash = (tab, id) => "#/" + tab + (id ? "/" + encodeURIComponent(id) : "");
 function routeSet(tab, id) {
@@ -4620,6 +6075,12 @@ async function routeApply(r) {
       await loadAllGames();
       if (!GAMES.some(g => g.id === r.id)) { showTab("home"); return; }
       openGamePage(r.id);
+    } else if (r.tab === "group") {
+      if (!acct.user) { openAuth("login"); return; }
+      await loadGroups(true);
+      await openGroupPage(r.id);
+    } else if (r.tab === "create" || r.tab === "mygames") {
+      showTab("create", r.id);
     } else if (r.tab === "profile") {
       SOC.viewId = r.id || (acct.user && acct.user.id) || null;
       if (!SOC.viewId) { showTab("home"); return; }
@@ -5918,7 +7379,7 @@ $("oiList").addEventListener("click", async e => {
 #blockBox button:hover{background:#ffd25e}`;
   document.head.appendChild(st);
   const box = document.createElement("div"); box.id = "blockBox";
-  box.innerHTML = '<div class="bbCard"><img alt="" src="assets/img/app-icon.png"><h2></h2><p></p><button type="button" hidden></button></div>';
+  box.innerHTML = '<div class="bbCard"><img alt="" src="assets/img/app-icon.png?v=1.17.2"><h2></h2><p></p><button type="button" hidden></button></div>';
   document.body.appendChild(box);
   const bh = box.querySelector("h2"), bp = box.querySelector("p"), bb = box.querySelector("button");
   let reason = null, btnFn = null;
@@ -6821,7 +8282,7 @@ async function openItem(id) {
   prevOn = false; document.body.classList.remove("avWide");
   for (const x of document.querySelectorAll("#hTabs button")) x.classList.toggle("on", x.dataset.tab === "shop");
   for (const x of document.querySelectorAll(".tabsec")) x.hidden = true;
-  $("pageGame").hidden = true; $("pageItem").hidden = false; playIn($("pageItem"));
+  $("pageGame").hidden = true; $("pageGroup").hidden = true; $("pageItem").hidden = false; playIn($("pageItem"));
   if (isFace(it.attach)) await loadFaceMeta();
   if (tok !== IP.tok) return;
   ipNote(""); ipLockUI(); ipPaint(); ipLoadExtras(id, tok);

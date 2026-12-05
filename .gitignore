@@ -1,5 +1,6 @@
 /rust/**/target/
 /desktop/node_modules/
+/node_modules/
 /desktop/dist/
 /desktop/src-tauri/target/
 /desktop/~/

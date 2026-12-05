@@ -30,6 +30,7 @@ const StudioPlay = (function () {
         spawnHere: !!opt.spawnHere,
         spawn: opt.spawn || null,
         name: opt.name || "",
+        gameId: opt.gameId || "",
       }));
     } catch (_) {
       return false;

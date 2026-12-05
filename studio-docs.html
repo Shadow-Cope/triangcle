@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triancle Studio Docs</title>
+<meta name="description" content="Triancle Studio documentation: editor layout, parts, block scripting, code scripting, the game API, UI scaling and lights.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="assets/img/app-icon.png?v=1.17.5">
+<link rel="stylesheet" href="css/docs.css?v=1.17.5">
+</head>
+<body class="dcBody">
+
+<header class="dcTop">
+  <a class="dcBrand" href="studio-docs.html">
+    <img src="assets/img/app-icon.png?v=1.17.5" alt="">
+    <span>Triancle Studio <b>Docs</b></span>
+  </a>
+  <button class="dcSideToggle" id="dcSideToggle" type="button" aria-label="Toggle navigation">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <div class="dcSearchBox">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <input id="dcSearch" type="text" placeholder="Search sections, API functions and blocks" autocomplete="off" spellcheck="false" aria-label="Search documentation">
+    <kbd>/</kbd>
+    <div class="dcResults" id="dcResults" hidden></div>
+  </div>
+  <nav class="dcTopLinks">
+    <a href="studio.html">Open Studio</a>
+    <a href="index.html">Triancle</a>
+  </nav>
+</header>
+
+<div class="dcShell">
+  <aside class="dcSide" id="dcSide">
+    <div class="dcSideHead">Documentation</div>
+    <nav class="dcToc" id="dcToc">
+      <div class="dcTocGroup">Start</div>
+      <a href="#overview">Overview</a>
+      <a href="#quickstart">Quick start</a>
+      <a href="#layout">Editor layout</a>
+      <a href="#controls">Camera &amp; shortcuts</a>
+      <div class="dcTocGroup">Build</div>
+      <a href="#parts">Parts</a>
+      <a href="#prompts">Proximity prompts</a>
+      <a href="#lights">Lights</a>
+      <a href="#ui">Interface</a>
+      <a href="#ui-scale">AutoScale</a>
+      <a href="#ui-modifiers">UI modifiers</a>
+      <div class="dcTocGroup">Scripting</div>
+      <a href="#scripts">Scripts</a>
+      <a href="#events">Events</a>
+      <a href="#variables">Variables</a>
+      <a href="#blocks">Blocks</a>
+      <a href="#code">Code scripts</a>
+      <a href="#api">API reference</a>
+      <a href="#recipes">Examples</a>
+      <div class="dcTocGroup">Finish</div>
+      <a href="#plugins">Plugins &amp; Community</a>
+      <a href="#images">Uploaded images</a>
+      <a href="#gamepasses">Create &amp; gamepasses</a>
+      <a href="#save">Save &amp; publish</a>
+      <a href="#team">Team Create</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+    </nav>
+    <div class="dcSideFoot">
+      <span>Studio v1.17.5</span>
+      <a href="studio-docs.html#api">API index</a>
+    </div>
+  </aside>
+
+  <main class="dcMain" id="dcMain">
+    <section class="dcHero" id="overview">
+      <div class="dcEyebrow">Triancle Studio</div>
+      <h1>Studio documentation</h1>
+      <p class="dcLead">Everything in Studio: the editor, parts, block scripts, code scripts, the <code>game.*</code> API, UI scaling, lights and the Community plugin store.</p>
+      <div class="dcStats">
+        <div><b>157</b><span>blocks</span></div>
+        <div><b>76</b><span>API functions</span></div>
+        <div><b>3</b><span>light types</span></div>
+        <div><b>1920×1080</b><span>UI reference</span></div>
+      </div>
+      <div class="dcQuickLinks">
+        <a href="#quickstart">First game</a>
+        <a href="#api">API reference</a>
+        <a href="#blocks">Block index</a>
+        <a href="#ui-scale">Make UI fit phones</a>
+      </div>
+    </section>
+
+    <section class="dcSection" id="quickstart">
+      <h2>Quick start</h2>
+      <ol class="dcSteps">
+        <li><b>Open Studio.</b> Go to <a href="studio.html">studio.html</a> and sign in with your Triancle account. Studio requires alpha publisher access.</li>
+        <li><b>Create or open a game.</b> Use <b>New game</b>, a template, or a game from <b>Recents</b>. Games save privately to your account, with an account-specific cache on this device.</li>
+        <li><b>Build.</b> Insert parts from the ribbon or from <b>+</b> on Workspace. Select a part and edit Position, Size, Color and Material in Properties.</li>
+        <li><b>Add behaviour.</b> Insert a <b>Script</b> (into Workspace, a part, a GUI object or ReplicatedStorage) and choose <b>Blocks</b> or <b>Code</b>.</li>
+        <li><b>Play.</b> Press <b>F5</b> or <b>Play</b>. <b>Shift+F5</b> starts the player at the current camera position. <b>Esc</b> stops.</li>
+        <li><b>Save.</b> Press <b>Ctrl+S</b>. Studio also autosaves dirty games every 15 seconds. <b>File → Publish to Triancle</b> uploads the game to your account.</li>
+      </ol>
+      <div class="dcNote"><b>Names matter.</b> Scripts find parts and UI objects by name. Use the exact name shown in the Explorer. UI lookups ignore letter case, but several part functions use the stored name exactly. Every part and UI object needs its own name inside its parent.</div>
+    </section>
+
+    <section class="dcSection" id="layout">
+      <h2>Editor layout</h2>
+      <div class="dcGrid2">
+        <div>
+          <h3>Home</h3>
+          <ul class="dcList">
+            <li><b>New game</b> creates an empty baseplate game.</li>
+            <li><b>Recents</b>, <b>Home</b>, <b>Experiences</b> and <b>Templates</b> switch the page.</li>
+            <li>The search box filters your local games.</li>
+            <li>Right-click a game card to rename, duplicate, delete or publish it.</li>
+          </ul>
+          <h3>Editor</h3>
+          <ul class="dcList">
+            <li><b>Menu bar</b>: File, Edit, View, Test, Help.</li>
+            <li><b>Ribbon</b>: Home tools, shape picker, Part, Camera, Play/Stop, panel toggles, Save and Games.</li>
+            <li><b>Viewport</b>: the 3D world and the UI preview. Click to select; drag with the active tool.</li>
+            <li><b>Explorer</b>: Workspace, ReplicatedStorage and StarterGUI. Press <b>+</b> on a row to insert.</li>
+            <li><b>Properties</b>: live properties for the selected part, UI object, script, prompt or light.</li>
+            <li><b>Status bar</b>: save state and version.</li>
+          </ul>
+        </div>
+        <div class="dcPanel">
+          <h3>Explorer tree</h3>
+          <pre class="dcTree">Workspace
+├─ Part
+│  ├─ PointLight
+│  ├─ ProximityPrompt
+│  └─ Script
+├─ Folder
+└─ Model
+ReplicatedStorage
+└─ Script
+StarterGUI
+└─ ScreenGui
+   ├─ Frame
+   │  └─ TextLabel
+   └─ LocalScript</pre>
+          <p class="dcMuted">Scripts and prompts can sit inside parts. Lights are part children. UI sits under StarterGUI.</p>
+        </div>
+      </div>
+      <h3>Services</h3>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Service</th><th>Use it for</th></tr></thead>
+          <tbody>
+            <tr><td><code>Workspace</code></td><td>Parts, folders, models, prompts, lights, scripts attached to the world.</td></tr>
+            <tr><td><code>ReplicatedStorage</code></td><td>Scripts and folders that should be shared without being inside a part.</td></tr>
+            <tr><td><code>StarterGUI</code></td><td>ScreenGui trees. Everything visible in the interface starts here.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="dcSection" id="controls">
+      <h2>Camera &amp; shortcuts</h2>
+      <div class="dcGrid2">
+        <div class="dcTableWrap">
+          <table>
+            <thead><tr><th>Input</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>Right-drag</kbd></td><td>Look around</td></tr>
+              <tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td><td>Move the camera</td></tr>
+              <tr><td><kbd>Q</kbd> / <kbd>E</kbd></td><td>Move down / up</td></tr>
+              <tr><td><kbd>Middle-drag</kbd></td><td>Pan</td></tr>
+              <tr><td><kbd>Wheel</kbd></td><td>Zoom</td></tr>
+              <tr><td><kbd>Shift</kbd></td><td>Move faster</td></tr>
+              <tr><td><kbd>F5</kbd></td><td>Play</td></tr>
+              <tr><td><kbd>Shift+F5</kbd></td><td>Play from the camera position</td></tr>
+              <tr><td><kbd>Esc</kbd></td><td>Stop play / close menus</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="dcTableWrap">
+          <table>
+            <thead><tr><th>Input</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>Ctrl+S</kbd></td><td>Save</td></tr>
+              <tr><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>Undo / redo</td></tr>
+              <tr><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> / <kbd>Ctrl+V</kbd></td><td>Copy / cut / paste</td></tr>
+              <tr><td><kbd>Ctrl+D</kbd></td><td>Duplicate selection</td></tr>
+              <tr><td><kbd>Delete</kbd></td><td>Delete selection</td></tr>
+              <tr><td><kbd>F2</kbd></td><td>Rename selected UI, folder, model or prompt</td></tr>
+              <tr><td><kbd>Ctrl+Enter</kbd></td><td>Run the open code script in Play</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <h3>Tools</h3>
+      <ul class="dcList">
+        <li><b>Select</b> clicks objects. <b>Ctrl</b> adds to the selection; <b>Shift</b> selects a range in the Explorer.</li>
+        <li><b>Move</b>, <b>Scale</b> and <b>Rotate</b> show axis handles on the selected part. Drag a handle to transform.</li>
+        <li><b>Part</b> inserts the shape chosen in the Shape dropdown at the camera target.</li>
+        <li><b>Camera</b> resets the view.</li>
+      </ul>
+    </section>
+
+    <section class="dcSection" id="parts">
+      <h2>Parts</h2>
+      <p>Workspace holds the 3D world. A part can be a block, ball, cylinder, wedge or corner wedge. Position is the part centre; size is full extents in studs.</p>
+      <h3>Insert</h3>
+      <ul class="dcList">
+        <li>Press <b>+</b> on <b>Workspace</b>, a <b>Folder</b> or a <b>Model</b> row.</li>
+        <li>Use the ribbon <b>Shape</b> dropdown and <b>Part</b> button.</li>
+        <li>Drop parts into folders to organise them. Model rows select every part inside.</li>
+      </ul>
+      <h3>Properties</h3>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Property</th><th>Values</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td>Name</td><td>text</td><td>Scripts use this name. Renaming updates attached scripts, prompts and lights.</td></tr>
+            <tr><td>Shape</td><td>Ball, Block, Cylinder, Wedge, Corner wedge</td><td>Changing shape rebuilds the mesh but keeps transform and material.</td></tr>
+            <tr><td>Position</td><td>X, Y, Z</td><td>Part centre in world studs.</td></tr>
+            <tr><td>Size</td><td>X, Y, Z</td><td>Full size in studs.</td></tr>
+            <tr><td>Orientation</td><td>X, Y, Z degrees</td><td>Euler rotation.</td></tr>
+            <tr><td>Color</td><td>hex</td><td>Applies to every face.</td></tr>
+            <tr><td>Material</td><td>Plastic, Smooth Plastic, Metal, Neon, Glass</td><td>Neon emits light colour; Glass is translucent.</td></tr>
+            <tr><td>Texture</td><td>Studs, Inlet, Smooth, Brick, Cracked Glass, Dirt, Grass, Wood, Sand, Marble, Metal</td><td>Surface texture drawn on the part.</td></tr>
+            <tr><td>Transparency</td><td>0–1</td><td>0 solid, 1 invisible.</td></tr>
+            <tr><td>Anchored</td><td>on / off</td><td>Off makes the part fall with gravity.</td></tr>
+            <tr><td>CanCollide</td><td>on / off</td><td>Off is a trigger: the player can walk through it, touch events still fire.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="dcNote"><b>Spawn point.</b> Rename a part to <code>SpawnLocation</code>. The game spawns the player 3 studs above its top face.</div>
+      <h3>Copy, paste and grouping</h3>
+      <ul class="dcList">
+        <li>Copying a part copies its light objects. Attached scripts, prompts and folders are not copied.</li>
+        <li><b>Duplicate</b> offsets the copy 3 studs on X.</li>
+        <li>Folders and Models are inserted from the Workspace <b>+</b> menu. Deleting a folder deletes everything inside it.</li>
+      </ul>
+    </section>
+
+    <section class="dcSection" id="prompts">
+      <h2>Proximity prompts</h2>
+      <p>A ProximityPrompt is an interaction attached to a part. The player walks close, sees the prompt, holds the key and triggers it.</p>
+      <ol class="dcSteps">
+        <li>Press <b>+</b> on a part and choose <b>ProximityPrompt</b>.</li>
+        <li>Set <b>ActionText</b> (<i>Open</i>), <b>ObjectText</b> (<i>Door</i>), <b>HoldDuration</b>, <b>MaxDistance</b> and <b>Key</b> in Properties.</li>
+        <li>React with a <b>when prompt on &lt;part&gt; is triggered</b> block, or <code>game.onPrompt("Door", fn)</code> in code.</li>
+      </ol>
+      <div class="dcCode" data-label="Code"><pre><code class="lua">game.onPrompt("Door", function()
+  game.toast("Door opened")
+  game.partTransparency("Door", 0.7)
+end)</code></pre></div>
+      <div class="dcNote"><b>Prompt identity is the part name.</b> A prompt's own name is only for the Explorer and Properties; events match the part it is attached to.</div>
+    </section>
+
+    <section class="dcSection" id="lights">
+      <h2>Lights</h2>
+      <p>Lights are objects inside a part. They move with the part and light nearby surfaces in Studio and during play. Insert one with <b>+</b> on a part.</p>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Type</th><th>Shape</th><th>Main properties</th></tr></thead>
+          <tbody>
+            <tr><td><code>PointLight</code></td><td>Light in every direction from the top-centre of the part.</td><td>Color, Brightness, Range, Shadows, Enabled</td></tr>
+            <tr><td><code>SpotLight</code></td><td>Cone from one face of the part.</td><td>Color, Brightness, Range, Angle (5–175°), Face, Shadows, Enabled</td></tr>
+            <tr><td><code>SurfaceLight</code></td><td>Soft glow from one face of the part.</td><td>Color, Brightness, Range, Face, Shadows, Enabled</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Properties</h3>
+      <ul class="dcList">
+        <li><b>Brightness</b> is intensity. Big values overexpose nearby surfaces.</li>
+        <li><b>Range</b> is the distance in studs the light can reach.</li>
+        <li><b>Face</b> is Front, Back, Left, Right, Top or Bottom of the part.</li>
+        <li><b>Shadows</b> makes geometry block the light. Each shadow light adds a shadow map, so use them sparingly.</li>
+      </ul>
+      <h3>Change lights with code</h3>
+      <div class="dcCode" data-label="Script"><pre><code class="lua">-- Add a light to a part.
+game.addLight("LampPost", "SpotLight", "#ffcc66", 4, 30, "Top", 110)
+
+-- Change every light on that part.
+game.setLight("LampPost", "Brightness", 8)
+game.setLight("LampPost", "Enabled", false)
+
+-- Remove every light on that part.
+game.removeLight("LampPost")</code></pre></div>
+      <h3>Flicker</h3>
+      <div class="dcCode" data-label="LocalScript"><pre><code class="lua">game.addLight("Candle", "PointLight", "#ff9a3c", 3, 18)
+
+game.every(0.08, function()
+  game.setLight("Candle", "Brightness", game.random(1.2, 4.2))
+end)</code></pre></div>
+      <div class="dcNote"><b>Two ways to add a runtime light.</b> <code>game.addLight</code> and the <b>add light</b> block store the light on the game map, so <code>game.setLight</code> can change it later. The older <b>attach a light</b> block creates a light that is not tracked by <code>setLight</code>.</div>
+    </section>
+
+    <section class="dcSection" id="ui">
+      <h2>Interface</h2>
+      <p>UI is built under <b>StarterGUI</b>. The root of every interface is a <b>ScreenGui</b>. Inside it, use Frames, text, images, scrolling frames, folders and modifier objects.</p>
+      <h3>Object types</h3>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Class</th><th>Purpose</th><th>Key properties</th></tr></thead>
+          <tbody>
+            <tr><td><code>ScreenGui</code></td><td>One layer of interface. Every game can have several.</td><td>Enabled, DisplayOrder, IgnoreGuiInset, AutoScale</td></tr>
+            <tr><td><code>Frame</code></td><td>Rectangle container.</td><td>Position, Size, AnchorPoint, BackgroundColor3, BackgroundTransparency, ClipsDescendants, ScaleChildren, ChildScaleMode</td></tr>
+            <tr><td><code>ScrollingFrame</code></td><td>Scrollable container.</td><td>CanvasSize, CanvasPosition, ScrollingDirection, ScrollBarThickness, ScaleChildren, ChildScaleMode</td></tr>
+            <tr><td><code>TextLabel</code></td><td>Read-only text.</td><td>Text, TextSize, TextScaled, TextWrapped, TextColor3, Font, alignment, stroke</td></tr>
+            <tr><td><code>TextButton</code></td><td>Clickable text surface.</td><td>Same as TextLabel; use <code>game.onClick</code></td></tr>
+            <tr><td><code>TextBox</code></td><td>Editable search or input field.</td><td>Text, PlaceholderText, TextSize, TextScaled, TextColor3, TextXAlignment, Font, ClearTextOnFocus</td></tr>
+            <tr><td><code>ImageLabel</code></td><td>Image.</td><td>Image ID or URL, ImageColor3, ImageTransparency, ScaleType</td></tr>
+            <tr><td><code>ImageButton</code></td><td>Clickable image.</td><td>Same as ImageLabel; use <code>game.onClick</code></td></tr>
+            <tr><td><code>Folder</code></td><td>Organisation, no visuals.</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Editing and alignment</h3>
+      <ul class="dcList">
+        <li><b>Sliders:</b> transparency, corner radius, text size, padding and other bounded properties have a slider beside the exact number field. Changes preview immediately. Part transparency uses the same controls.</li>
+        <li><b>Alignment guides:</b> dragging near a parent's or sibling's edges and centers shows guide lines and snaps the object into alignment. The capture distance stays consistent in scaled desktop, tablet and phone previews.</li>
+        <li><b>Snap:</b> toggle it in the UI preview toolbar, or hold <b>Alt</b> while dragging/resizing to bypass snapping temporarily. The toggle is remembered on this device.</li>
+        <li><b>Center X / Center Y:</b> use the Transform section to center the selected UI object in its parent. The command uses a 0.5 scale position so it stays centered as its parent changes size.</li>
+        <li><b>Arrow keys:</b> nudge a selected UI object by 1 offset pixel; <b>Shift + Arrow</b> nudges by 10. Property text fields keep their normal keyboard behavior.</li>
+        <li><b>Resizing:</b> handles preserve anchors and scale components and respect UIAspectRatioConstraint. Guides also snap horizontal/vertical resize edges. Objects positioned by a UIListLayout or UIGridLayout stay under that layout's control.</li>
+        <li><b>Child scaling:</b> ScaleChildren is enabled by default. Resizing a frame scales its child positions, sizes, text and images together, including nested UI. ChildScaleMode <b>Fit</b> keeps proportions and centers the content; <b>Stretch</b> scales each axis independently. Turn ScaleChildren off for fixed pixel offsets. This also applies to runtime resizing through Code or Blocks.</li>
+        <li><b>Escape:</b> cancel the current drag. Completed drags and slider gestures can be undone through Edit or Ctrl+Z.</li>
+      </ul>
+
+      <h3 id="udim2">Position and Size format</h3>
+      <p>Position and Size use four numbers: <code>Scale X, Offset X, Scale Y, Offset Y</code>. Scale is a fraction of the parent. With AutoScale on, Offset is measured at the 1920×1080 design size; with AutoScale off it is a normal pixel value.</p>
+      <p>Inside a container with ScaleChildren enabled, child values use the container's saved design size. Resizing the container scales that design without rewriting the children's Position or Size values.</p>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Value</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>0.5, 0, 0.5, 0</code></td><td>Half the parent width and half the parent height, no pixel offset.</td></tr>
+            <tr><td><code>0, 400, 0, 120</code></td><td>400 × 120 pixels.</td></tr>
+            <tr><td><code>1, 0, 1, 0</code></td><td>Full width and height of the parent.</td></tr>
+            <tr><td><code>1, 0, 0, 64</code></td><td>Full width, 64 pixels tall.</td></tr>
+            <tr><td><code>0.5, 0, 1, -64</code></td><td>Half width, 64 pixels above the parent's bottom.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>AnchorPoint</b> chooses which point of the object sits at Position. Use <code>0.5, 0.5</code> to centre an object on its Position.</p>
+      <div class="dcGrid2">
+        <div class="dcPanel">
+          <h4>Full-screen background</h4>
+          <pre>Position  0, 0, 0, 0
+Size      1, 0, 1, 0
+Anchor    0, 0</pre>
+        </div>
+        <div class="dcPanel">
+          <h4>Centred 400×120 panel</h4>
+          <pre>Position  0.5, 0, 0.5, 0
+Size      0, 400, 0, 120
+Anchor    0.5, 0.5</pre>
+        </div>
+      </div>
+
+      <h3>ScreenGui properties</h3>
+      <ul class="dcList">
+        <li><b>DisplayOrder</b> decides which ScreenGui draws on top. Higher values are above lower values.</li>
+        <li><b>IgnoreGuiInset</b> removes the 36-pixel top inset used by the Roblox-style top bar.</li>
+        <li><b>ResetOnSpawn</b> and <b>ClipToDeviceSafeArea</b> are stored for compatibility.</li>
+        <li><b>AutoScale</b> controls device scaling. See below.</li>
+      </ul>
+
+      <h3>Text</h3>
+      <ul class="dcList">
+        <li><b>TextScaled</b> ignores TextSize and fits the text to the object. Use it for buttons and titles that must fill their box.</li>
+        <li><b>TextWrapped</b> wraps lines inside the object width.</li>
+        <li><b>Font</b>: SourceSans (default), Legacy, Code, Fantasy.</li>
+        <li><b>TextStrokeTransparency</b> below 1 adds an outline. Set TextStrokeColor3 for the outline color.</li>
+        <li><b>RichText</b> is stored; the renderer draws plain text.</li>
+      </ul>
+      <div class="dcNote"><b>Changing text at runtime.</b> <code>game.text("Label", "Ready")</code> writes a literal string. <code>game.textVar("Label", "Score")</code> reads a variable. Both match the UI object by name.</div>
+    </section>
+
+    <section class="dcSection" id="ui-scale">
+      <h2>AutoScale</h2>
+      <p>AutoScale keeps the interface proportional on different screens. It is a property on every ScreenGui with three values.</p>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Value</th><th>Behaviour</th><th>When to use</th></tr></thead>
+          <tbody>
+            <tr><td><b>Fit</b></td><td>Scales the design to fit inside the screen. Content is centred; extra space stays empty.</td><td>Default. Menus, HUDs and interfaces that must keep their exact proportions.</td></tr>
+            <tr><td><b>Fill</b></td><td>Scales until the screen is covered; edges can be cropped.</td><td>Full-screen art or backgrounds that must have no empty margins.</td></tr>
+            <tr><td><b>Off</b></td><td>Uses raw pixels and parent dimensions.</td><td>Pixel-perfect tools, or interfaces already built entirely from scale values.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The design reference is <b>1920×1080</b>. A panel that is 400 pixels wide is 400 pixels at 1920, 284 pixels at 1366 and scales with the same ratio on phones. Text inside the screen scales with it.</p>
+      <h3>Device preview</h3>
+      <p>The bar above the viewport switches the preview between <b>Desktop</b> (1920×1080), <b>Tablet</b> (1180×820), <b>Phone</b> (844×390 landscape) and <b>Full</b>. The preview uses the same AutoScale math as the live game.</p>
+      <div class="dcNote"><b>Design rule.</b> Build at the desktop preview, then check Phone. If text becomes too small, use fewer, larger elements instead of shrinking everything. If a background must reach every edge, set that ScreenGui to <b>Fill</b>.</div>
+    </section>
+
+    <section class="dcSection" id="ui-modifiers">
+      <h2>UI modifiers</h2>
+      <p>Modifiers are children of a UI object. They change how the parent draws but never become elements themselves.</p>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Modifier</th><th>Properties</th><th>Effect</th></tr></thead>
+          <tbody>
+            <tr><td><code>UICorner</code></td><td>CornerRadius</td><td>Rounded corners.</td></tr>
+            <tr><td><code>UIStroke</code></td><td>Color, Thickness, Transparency</td><td>Outline around the object or text.</td></tr>
+            <tr><td><code>UIGradient</code></td><td>Color1, Color2, Rotation, Transparency</td><td>Linear gradient background.</td></tr>
+            <tr><td><code>UIPadding</code></td><td>PaddingTop, Bottom, Left, Right</td><td>Insets children inside the parent.</td></tr>
+            <tr><td><code>UIListLayout</code></td><td>FillDirection, Padding, HorizontalAlignment, VerticalAlignment</td><td>Stacks children vertically or horizontally.</td></tr>
+            <tr><td><code>UIGridLayout</code></td><td>CellSizeX, CellSizeY, PaddingX, PaddingY, FillDirection</td><td>Places children in a grid.</td></tr>
+            <tr><td><code>UIAspectRatioConstraint</code></td><td>AspectRatio, DominantAxis</td><td>Locks width to height or height to width.</td></tr>
+            <tr><td><code>UIScale</code></td><td>Scale</td><td>Additional uniform scale on that object.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>List layouts</h3>
+      <ol class="dcSteps">
+        <li>Create a Frame for the list.</li>
+        <li>Insert <b>UIListLayout</b> and <b>UIPadding</b> into the Frame.</li>
+        <li>Add children. Give each child a fixed height or width; the list positions them.</li>
+        <li>Use <b>Padding</b> on the layout for gaps. Use alignment to anchor the stack.</li>
+      </ol>
+      <h3>Scrolling frames</h3>
+      <p><b>CanvasSize</b> is the full scrollable content size. If CanvasSize is taller than the frame, the content scrolls vertically. Set <b>ScrollingDirection</b> to X, Y or XY. <code>game.scroll("ShopList", 0, 120)</code> sets the scroll position in pixels.</p>
+    </section>
+
+    <section class="dcSection" id="scripts">
+      <h2>Scripts</h2>
+      <p>A Script or LocalScript is a container for behaviour. Insert one from <b>+</b> on Workspace, a part, StarterGUI, a GUI object or ReplicatedStorage.</p>
+      <div class="dcGrid2">
+        <div class="dcPanel">
+          <h3>Script</h3>
+          <p>Runs first. Use it for world logic, parts, lights, variables and player state.</p>
+        </div>
+        <div class="dcPanel">
+          <h3>LocalScript</h3>
+          <p>Runs after every Script. Both types run in the same game runtime; the type is an ordering and organisation label.</p>
+        </div>
+      </div>
+      <h3>Two modes</h3>
+      <p>Every script has a <b>Blocks / Code</b> switch in the editor header. The top block or the code is stored on the same object, so switching modes never loses the other representation.</p>
+      <h3>How a block script runs</h3>
+      <ul class="dcList">
+        <li>The <b>first block is the event</b>. It decides when the rest of the stack runs.</li>
+        <li>If the first block is not an event, the whole stack runs once when the game starts.</li>
+        <li>Every stack has one event. To handle two events, insert two scripts.</li>
+        <li>Blocks inside a <b>body</b> (repeat, if, after) belong to that block and are indented.</li>
+      </ul>
+      <div class="dcNote"><b>Script order.</b> Studio collects scripts from StarterGUI, Workspace and ReplicatedStorage, runs Script objects before LocalScript objects, then starts event listeners. Do not rely on one script starting before another; use a variable or a delay if order matters.</div>
+    </section>
+
+    <section class="dcSection" id="events">
+      <h2>Events</h2>
+      <p>Event blocks are hats. They sit at the top of a stack and run the blocks below them.</p>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Block</th><th>Fires when</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td>when game starts</td><td>Play begins.</td><td>Runs once.</td></tr>
+            <tr><td>when &lt;target&gt; is clicked</td><td>A UI object is clicked.</td><td>UI only. It does not listen to parts.</td></tr>
+            <tr><td>when &lt;target&gt; is hovered</td><td>The mouse enters a UI object.</td><td>UI only.</td></tr>
+            <tr><td>when player touches &lt;part&gt;</td><td>The player enters the part's touch volume.</td><td>Fires on entry, not every frame.</td></tr>
+            <tr><td>when this part is touched</td><td>The player enters the part that contains the script.</td><td>Script must be inside a part.</td></tr>
+            <tr><td>when key &lt;key&gt; is pressed</td><td>A physical key is pressed.</td><td>Block dropdown: Space, W/A/S/D, Shift, E/Q/R/F/G, Enter, arrows. Code accepts any key name.</td></tr>
+            <tr><td>when &lt;var&gt; &lt;op&gt; &lt;value&gt;</td><td>A variable crosses the condition.</td><td>Checked every frame; fires once when it becomes true.</td></tr>
+            <tr><td>when &lt;var&gt; changes</td><td>A variable value changes.</td><td>Fires on every change.</td></tr>
+            <tr><td>when &lt;target&gt; is scrolled</td><td>A ScrollingFrame scrolls.</td><td>UI only.</td></tr>
+            <tr><td>when prompt on &lt;part&gt; is triggered</td><td>A ProximityPrompt is used.</td><td>Matches the part, not the prompt name.</td></tr>
+            <tr><td>when player dies</td><td>Health reaches 0.</td><td>Runs before respawn.</td></tr>
+            <tr><td>when player respawns</td><td>The respawn finishes.</td><td>—</td></tr>
+            <tr><td>every &lt;n&gt; seconds</td><td>A timer elapses.</td><td>Repeats; the first run is after n seconds.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Code equivalents are listed in the <a href="#api">API reference</a>. <code>game.onVariable</code> fires on any value change; the block <b>when &lt;var&gt; &lt;op&gt; &lt;value&gt;</b> fires on a condition.</p>
+    </section>
+
+    <section class="dcSection" id="variables">
+      <h2>Variables</h2>
+      <p>Variables are shared by every script in the game and are saved with the map. They store strings. Blocks convert to numbers for arithmetic and comparisons.</p>
+      <div class="dcGrid2">
+        <div class="dcPanel">
+          <h3>Blocks</h3>
+          <ul class="dcList">
+            <li><b>set {var} to {value}</b> writes a value.</li>
+            <li><b>change {var} by {n}</b> adds a number.</li>
+            <li><b>set {var} to variable {var2}</b> copies another variable.</li>
+            <li>Maths, random, clamp, round, min/max, sin/cos/sqrt and distance blocks write results into variables.</li>
+            <li><b>set text of {target} to variable {var}</b> displays a value in UI.</li>
+          </ul>
+        </div>
+        <div class="dcPanel">
+          <h3>Code</h3>
+          <pre><code class="lua">game.setVar("Score", 10)
+local score = tonumber(game.getVar("Score")) or 0
+game.setVar("Score", score + 1)
+game.textVar("ScoreLabel", "Score")</code></pre>
+        </div>
+      </div>
+      <div class="dcNote"><b>Strings, not numbers.</b> <code>game.getVar("Score")</code> returns <code>"10"</code>. Use <code>tonumber()</code> before arithmetic. <code>game.changeVar("Score", 1)</code> handles the conversion for you.</div>
+    </section>
+
+    <section class="dcSection" id="code">
+      <h2>Code scripts</h2>
+      <p>Set the script switch to <b>Code</b>. The editor provides line numbers, Lua syntax colours, bracket matching, automatic bracket closing, active-line highlighting and <b>Ctrl+Enter</b> to run the game.</p>
+      <h3>Basics</h3>
+      <div class="dcCode" data-label="Script"><pre><code class="lua">local speed = 24
+local label = "Ready"
+
+print("Starting", label)
+
+if speed > 20 then
+  print("Fast")
+end
+
+for i = 1, 3 do
+  print("Step", i)
+end</code></pre></div>
+      <h3>Waiting and background work</h3>
+      <div class="dcGrid2">
+        <div class="dcPanel">
+          <h3>Functions</h3>
+          <ul class="dcList">
+            <li><code>task.wait(seconds)</code> yields the current thread.</li>
+            <li><code>task.spawn(fn)</code> starts a thread now.</li>
+            <li><code>task.delay(seconds, fn)</code> starts a thread later.</li>
+            <li><code>wait(seconds)</code> is an alias for <code>task.wait</code>.</li>
+          </ul>
+        </div>
+        <div class="dcPanel">
+          <h3>Scheduler limits</h3>
+          <ul class="dcList">
+            <li>Waits are driven by the game loop.</li>
+            <li>The smallest useful wait is one frame, about 0.016 seconds.</li>
+            <li>Long loops must call <code>task.wait</code>; a loop with no yield blocks that script.</li>
+          </ul>
+        </div>
+      </div>
+      <h3>Script state</h3>
+      <p>Each code script has its own Lua state. Top-level locals are visible only inside that script. Use variables (<code>game.setVar</code> / <code>game.getVar</code>) to share state between scripts.</p>
+      <h3>Events</h3>
+      <div class="dcCode" data-label="LocalScript"><pre><code class="lua">game.onStart(function()
+  print("Game started")
+end)
+
+game.onTouch("Lava", function()
+  game.damage(100)
+end)
+
+game.onClick("ShopButton", function()
+  game.guiVisible("ShopPanel", true)
+end)
+
+game.onKey("space", function()
+  game.launch(0, 55, 0)
+end)
+
+game.onVariable("Health", function()
+  local hp = tonumber(game.getVar("Health")) or 0
+  game.text("HealthLabel", tostring(hp))
+end)</code></pre></div>
+      <div class="dcNote"><b>Callbacks are asynchronous.</b> Event callbacks run in their own thread. Use <code>task.wait</code> inside them for sequences, and avoid heavy loops without a yield.</div>
+    </section>
+
+    <section class="dcSection" id="api">
+      <h2>API reference</h2>
+      <p>The <code>game</code> table is available in every code script. UI object lookups ignore letter case; use exact part names to stay safe. Positions are three-number tables indexed <code>[1]</code>, <code>[2]</code>, <code>[3]</code>.</p>
+      <div class="dcApiTools">
+        <input id="dcApiSearch" type="text" placeholder="Filter functions (name, keyword, group)" autocomplete="off" spellcheck="false">
+        <div class="dcChips" id="dcApiChips"></div>
+        <span class="dcMuted" id="dcApiCount"></span>
+      </div>
+      <div id="dcApiList" class="dcApiList"></div>
+    </section>
+
+    <section class="dcSection" id="recipes">
+      <h2>Examples</h2>
+      <h3>Killbrick</h3>
+      <div class="dcCode" data-label="Script inside the part"><pre><code class="lua">game.onTouch("Killbrick", function()
+  game.damage(100)
+  game.toast("You touched the killbrick")
+end)</code></pre></div>
+      <h3>Coin counter</h3>
+      <div class="dcCode" data-label="Script"><pre><code class="lua">game.onTouch("Coin", function()
+  local score = tonumber(game.getVar("Score")) or 0
+  game.setVar("Score", score + 1)
+  game.textVar("ScoreLabel", "Score")
+  game.partVisible("Coin", false)
+end)</code></pre></div>
+      <h3>Start button</h3>
+      <div class="dcCode" data-label="LocalScript"><pre><code class="lua">game.onClick("StartButton", function()
+  game.setVar("Started", 1)
+  game.text("Status", "Round started")
+  game.guiColor("StartButton", "#2ea84f")
+  game.guiVisible("Menu", false)
+end)</code></pre></div>
+      <h3>Timer</h3>
+      <div class="dcCode" data-label="Script"><pre><code class="lua">game.onStart(function()
+  local seconds = 0
+  while true do
+    task.wait(1)
+    seconds = seconds + 1
+    game.setVar("Time", seconds)
+    game.textVar("TimeLabel", "Time")
+  end
+end)</code></pre></div>
+      <h3>Moving platform</h3>
+      <div class="dcCode" data-label="Script"><pre><code class="lua">local up = false
+
+game.onKey("e", function()
+  up = not up
+  local p = game.partPos("Platform")
+  if not p then return end
+  local targetY = up and (p[2] + 18) or (p[2] - 18)
+  game.tweenPart("Platform", p[1], targetY, p[3], 2)
+end)</code></pre></div>
+      <h3>Door with prompt</h3>
+      <div class="dcCode" data-label="Script"><pre><code class="lua">local open = false
+
+game.onPrompt("Door", function()
+  local p = game.partPos("Door")
+  if not p then return end
+  open = not open
+  game.tweenPart("Door", p[1], p[2] + (open and 8 or -8), p[3], 1)
+  game.toast(open and "Door opened" or "Door closed")
+end)</code></pre></div>
+    </section>
+
+    <section class="dcSection" id="blocks">
+      <h2>Block index</h2>
+      <p>Every block in the palette. Use the Studio palette search while building; use this index to check a name or category.</p>
+      <div class="dcApiTools">
+        <input id="dcBlockSearch" type="text" placeholder="Filter blocks (name, category, argument)" autocomplete="off" spellcheck="false">
+        <div class="dcChips" id="dcBlockChips"></div>
+        <span class="dcMuted" id="dcBlockCount"></span>
+      </div>
+      <div class="dcBlockTableWrap">
+        <table class="dcBlockTable">
+          <thead><tr><th>Block</th><th>Category</th></tr></thead>
+          <tbody id="dcBlockBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="dcSection" id="plugins">
+      <h2>Plugins &amp; Community</h2>
+      <p>Plugins are Scripts that use the <code>studio.*</code> API instead of <code>game.*</code>. They load when a game is open and can add buttons to the <b>Plugins</b> ribbon tab. The <b>Community</b> dock on the left browses, installs, rates and manages them.</p>
+      <h3>Publish a plugin from a Script</h3>
+      <ol class="dcSteps">
+        <li>Insert a <b>Script</b> from <b>ReplicatedStorage</b>, <b>Workspace</b> or <b>StarterGUI</b>.</li>
+        <li>Switch the script to <b>Code</b> and write it against the <code>studio.*</code> API.</li>
+        <li>Right-click the Script and choose <b>Test plugin</b> to load it without publishing.</li>
+        <li>Right-click again and choose <b>Make plugin</b>, then set the name, description, category and version.</li>
+        <li>After the first publish, the same menu item becomes <b>Publish plugin</b> and updates the existing store entry.</li>
+      </ol>
+      <div class="dcCode" data-label="Plugin script"><pre><code class="lua">studio.addButton("Spawn platform", function()
+  local name = studio.addPart("PluginPlatform", 1, 0, 10, 0, 12, 1, 12, "#ffbf2f")
+  studio.notify("Added " .. name)
+end)</code></pre></div>
+      <h3>Plugin windows and controls</h3>
+      <p>Use <code>studio.ui.*</code> to build panels that belong to the plugin. Windows float over the editor, can be dragged, and close when the plugin unloads.</p>
+      <div class="dcCode" data-label="Plugin UI"><pre><code class="lua">local win = studio.ui.window("Platform builder", 360, 380)
+
+studio.ui.label(win, "Create a platform")
+local name = studio.ui.input(win, "Part name")
+local color = studio.ui.input(win, "Colour")
+local height = studio.ui.slider(win, 1, 20, 6)
+local shape = studio.ui.dropdown(win, "Block,Ball,Cylinder", "Block")
+local glow = studio.ui.checkbox(win, "Neon", false)
+
+studio.ui.set(name, "Value", "Platform")
+
+studio.ui.button(win, "Add", function()
+  local partName = studio.addPart(
+    studio.ui.get(name), 1, 0, 10, 0, 12, 1, 12, studio.ui.get(color)
+  )
+  studio.setPart(partName, "shape", studio.ui.get(shape))
+  studio.notify("Added " .. partName)
+end)</code></pre></div>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>UI function</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>studio.ui.window(title, width, height)</code></td><td>Creates a draggable plugin window and returns its id.</td></tr>
+            <tr><td><code>studio.ui.frame(parent)</code> / <code>row</code> / <code>column</code></td><td>Layout containers.</td></tr>
+            <tr><td><code>studio.ui.label(parent, text)</code></td><td>Text line.</td></tr>
+            <tr><td><code>studio.ui.button(parent, text, fn)</code></td><td>Button with a click callback.</td></tr>
+            <tr><td><code>studio.ui.input(parent, placeholder, fn)</code></td><td>Text input. The callback receives the value on change.</td></tr>
+            <tr><td><code>studio.ui.textarea(parent, placeholder, fn)</code></td><td>Multi-line input.</td></tr>
+            <tr><td><code>studio.ui.checkbox(parent, text, checked, fn)</code></td><td>Checkbox returning <code>"true"</code> or <code>"false"</code>.</td></tr>
+            <tr><td><code>studio.ui.slider(parent, min, max, value, fn)</code></td><td>Range input.</td></tr>
+            <tr><td><code>studio.ui.dropdown(parent, options, selected, fn)</code></td><td>Dropdown with comma-separated options.</td></tr>
+            <tr><td><code>studio.ui.image(parent, src, width, height)</code></td><td>Image from a URL or <code>data:image/…</code> value.</td></tr>
+            <tr><td><code>studio.ui.set(id, prop, value)</code></td><td>Sets Text, Value, Src, Width, Height, Visible, Color, TextColor, FontSize, Bold, Align, Padding, Gap, Radius, BorderColor, BorderWidth, Opacity, Disabled, Placeholder, Options, Min, Max, Step, Title or Tooltip.</td></tr>
+            <tr><td><code>studio.ui.get(id)</code></td><td>Reads the current text, value, checked state or image source.</td></tr>
+            <tr><td><code>studio.ui.show(id, on)</code> / <code>close(id)</code> / <code>remove(id)</code> / <code>clear(parent)</code></td><td>Visibility and removal.</td></tr>
+            <tr><td><code>studio.ui.onClick(id, fn)</code> / <code>onChange(id, fn)</code> / <code>onClose(id, fn)</code></td><td>Extra event handlers.</td></tr>
+            <tr><td><code>studio.ui.chooseImage(fn)</code></td><td>Opens an image picker. The callback receives a data URL and file name.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Import an image into the game UI</h3>
+      <div class="dcCode" data-label="Plugin script"><pre><code class="lua">local win = studio.ui.window("Image import", 360, 260)
+
+studio.ui.button(win, "Choose image", function()
+  studio.ui.chooseImage(function(src, fileName)
+    local hud = studio.addGui("ScreenGui", "PluginHUD")
+    studio.addGui("ImageLabel", "Preview", hud)
+    studio.setGui("Preview", "Size", "0,320,0,200")
+    studio.setGui("Preview", "Position", "0,40,0,40")
+    studio.setGui("Preview", "Image", src)
+    studio.ui.set(win, "Title", "Imported " .. fileName)
+  end)
+end)</code></pre></div>
+      <h3>Game objects</h3>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>studio.renamePart(name, newName)</code></td><td>Renames a part and updates attached scripts, prompts and lights.</td></tr>
+            <tr><td><code>studio.duplicatePart(name, dx, dy, dz)</code></td><td>Copies a part and its lights, then offsets it. Returns the new name.</td></tr>
+            <tr><td><code>studio.rotatePart(name, x, y, z)</code></td><td>Rotates by degrees, relative to the current orientation.</td></tr>
+            <tr><td><code>studio.addFolder(name)</code> / <code>deleteFolder(id)</code> / <code>setPartParent(part, id)</code></td><td>Folders in Workspace.</td></tr>
+            <tr><td><code>studio.addLight(part, type, color, brightness, range, face, angle)</code></td><td>Adds a light object and returns its id.</td></tr>
+            <tr><td><code>studio.setLight(id, prop, value)</code> / <code>removeLight(id)</code></td><td>Colour, Brightness, Range, Angle, Face, Enabled or Shadows.</td></tr>
+            <tr><td><code>studio.addPrompt(part, action, object, hold, distance, key)</code></td><td>Adds a ProximityPrompt and returns its id.</td></tr>
+            <tr><td><code>studio.setPrompt(id, prop, value)</code> / <code>removePrompt(id)</code></td><td>ActionText, ObjectText, HoldDuration, MaxActivationDistance, Enabled or KeyboardKey.</td></tr>
+            <tr><td><code>studio.addGui(class, name, parent)</code></td><td>Creates ScreenGui, Frame, ScrollingFrame, TextLabel, TextButton, TextBox, ImageLabel, ImageButton, Folder or a UI modifier. Returns the actual name.</td></tr>
+            <tr><td><code>studio.setGui(name, prop, value)</code> / <code>getGui</code> / <code>deleteGui</code></td><td>Reads, writes or deletes UI properties. Position and Size accept UDim2 text.</td></tr>
+            <tr><td><code>studio.guiCount()</code> / <code>guiName(i)</code> / <code>guiNames(sep)</code></td><td>Lists UI objects.</td></tr>
+            <tr><td><code>studio.addScript(class, name, parent, code)</code></td><td>Adds a Script or LocalScript under ReplicatedStorage, Workspace, a part or a UI object. Returns its name.</td></tr>
+            <tr><td><code>studio.setScript(name, prop, value)</code> / <code>deleteScript(name)</code></td><td>Sets Code or Mode, or removes a script.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="dcNote"><b>Images.</b> Images imported directly by plugins become <code>data:image/…</code> values inside the game. For reusable image IDs, upload in <a href="index.html#/create/images">Create → Images</a>. External <code>https://</code> URLs also work in ImageLabel and ImageButton.</div>
+      <h3>Plugin API</h3>
+      <div class="dcTableWrap">
+        <table>
+          <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>studio.addButton(label, fn)</code></td><td>Adds a button to the Plugins ribbon tab. Returns a button id.</td></tr>
+            <tr><td><code>studio.removeButton(id)</code></td><td>Removes a toolbar button.</td></tr>
+            <tr><td><code>studio.notify(text)</code></td><td>Shows a short Studio message.</td></tr>
+            <tr><td><code>studio.dialog(title, text)</code></td><td>Opens a plain-text dialog.</td></tr>
+            <tr><td><code>studio.addPart(name, shape, x, y, z, sx, sy, sz, color)</code></td><td>Adds a part to the open game. Shapes: 0 Ball, 1 Block, 2 Cylinder, 3 Wedge, 4 Corner wedge.</td></tr>
+            <tr><td><code>studio.setPart(name, prop, value)</code></td><td>Sets x, y, z, sx, sy, sz, color, transparency, material, texture, anchored, collide or shape.</td></tr>
+            <tr><td><code>studio.getPart(name, prop)</code></td><td>Reads a part property.</td></tr>
+            <tr><td><code>studio.deletePart(name)</code></td><td>Deletes a part.</td></tr>
+            <tr><td><code>studio.partCount()</code> / <code>partName(i)</code> / <code>partNames(sep)</code></td><td>Lists parts in the open game.</td></tr>
+            <tr><td><code>studio.selectedPart()</code> / <code>selectPart(name)</code></td><td>Reads or changes the current selection.</td></tr>
+            <tr><td><code>studio.setSpawn(x, y, z)</code></td><td>Changes the game spawn.</td></tr>
+            <tr><td><code>studio.gameName()</code> / <code>gameId()</code></td><td>Returns the open game identity.</td></tr>
+            <tr><td><code>studio.getVar(name)</code> / <code>setVar(name, value)</code></td><td>Reads or writes a game variable.</td></tr>
+            <tr><td><code>studio.storageGet(key)</code> / <code>storageSet(key, value)</code></td><td>Plugin-scoped storage that survives reloads.</td></tr>
+            <tr><td><code>studio.onPlay(fn)</code> / <code>onStop(fn)</code></td><td>Runs when the game starts or stops.</td></tr>
+            <tr><td><code>studio.every(seconds, fn)</code> / <code>after(seconds, fn)</code></td><td>Timers that stop when the plugin unloads.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Quick UI</h3>
+      <p>Studio ships a bundled <b>Quick UI</b> plugin. It is installed once automatically and opens on the first game you open. Reopen it later from the <b>Plugins</b> ribbon tab.</p>
+      <ul class="dcList">
+        <li>Pick any existing UI object from the list to edit it.</li>
+        <li>Create ScreenGui, Frame, TextLabel, TextButton, ImageLabel, ImageButton, ScrollingFrame or Folder objects.</li>
+        <li>Change Position, Size, AnchorPoint, rotation, colours, transparency, text, text size, image and visibility.</li>
+        <li>Use the anchor presets for centre, top-left, top-right and bottom.</li>
+        <li>Add UICorner, UIStroke, UIGradient, UIPadding, UIListLayout, UIGridLayout, UIAspectRatioConstraint and UIScale.</li>
+        <li>Import an image directly into the selected ImageLabel or ImageButton.</li>
+        <li>Delete the selected object.</li>
+      </ul>
+      <h3>Community</h3>
+      <ul class="dcList">
+        <li><b>Browse</b> searches published plugins, filters by category and sorts by newest, rating or downloads.</li>
+        <li><b>Install</b> downloads the plugin to this device and loads it into the open game.</li>
+        <li><b>Installed</b> enables, disables, runs or removes local plugins.</li>
+        <li><b>Mine</b> lists the plugins you published. Delete them from here; update them from their Script.</li>
+        <li>Open a plugin card to read its description and reviews. Rate it with 1–5 stars and write a review; submitting again updates your existing review.</li>
+      </ul>
+      <div class="dcNote"><b>Store setup.</b> Run <code>supabase_plugins.sql</code> once in Supabase. The store needs the <code>studio_plugins</code> and <code>studio_plugin_reviews</code> tables and the publish/rate/download functions.</div>
+      <div class="dcNote"><b>Published Scripts are skipped by the game runtime.</b> A Script with plugin metadata is treated as a plugin container, not as game code, so it does not run during Play.</div>
+    </section>
+
+    <section class="dcSection" id="images">
+      <h2>Uploaded images</h2>
+      <ol class="dcSteps">
+        <li>Open <a href="index.html#/create/images">Create → Images</a>, enter a name, choose a PNG, JPEG or WebP up to 5 MB, and press <b>Upload image · 10 Shapes</b>.</li>
+        <li>Press <b>Copy ID</b> on the uploaded image.</li>
+        <li>In Studio, select an ImageLabel or ImageButton and paste the ID into its <b>Image</b> property.</li>
+      </ol>
+      <div class="dcCode" data-label="Change an image from Code"><pre><code class="lua">game.guiProp("Logo", "Image", "PASTE-IMAGE-ID")
+game.guiProp("ShopButton", "Image", "PASTE-IMAGE-ID")</code></pre></div>
+      <p>Blocks can set the <b>Image</b> property using the same ID. Quick UI accepts the ID in its Image field. IDs work in the editor preview, Studio playtests and published games. Each uploaded asset keeps its original proportions and transparency and is resized to fit 2048 pixels. The ID stays in the saved game; image bytes are loaded from storage.</p>
+      <p>Your library lists images uploaded by your account. Uploaded images are public reusable assets, so a game can load them without a signed-in session. Each ID identifies immutable PNG content; existing image URLs and inline images remain supported. An optional <code>triancleasset://ID</code> prefix also works.</p>
+      <div class="dcNote"><b>Upload fee.</b> Each completed image upload costs 10 Shapes, paid to the <b>Triancle</b> account. The server reserves the fee before accepting bytes. Failed-upload cleanup returns the reservation; interrupted uploads older than an hour are cleaned up on the owner's next visit to Images. Existing images are not charged retroactively.</div>
+      <div class="dcNote"><b>Server setup.</b> Run <code>supabase_platform_fees.sql</code> after the base schema and existing feature migrations, then rerun the updated <code>supabase_images.sql</code>. The <b>Triancle</b> account must exist. The migrations create the upload bucket and ownership rules, enforce the fee and route all platform fees and sale taxes to that account.</div>
+    </section>
+
+    <section class="dcSection" id="gamepasses">
+      <h2>Create &amp; gamepasses</h2>
+      <p>Open <a href="index.html#/create">Create</a> on Triancle to see your private drafts and published games. Pick any game to edit its name, byline, description, icon and server size without publishing. Use <b>Open in Studio</b> to continue building. Saving a private draft never puts it in the public games list.</p>
+      <ol class="dcSteps">
+        <li>Create and save your game in Studio. It appears in <b>Create</b> as a private draft; publishing is optional.</li>
+        <li>In <b>Create → your game → Add gamepass</b>, set a name, description, icon and price in Shapes. Save, then press <b>Copy ID</b>.</li>
+        <li>In Studio, add <b>prompt player to buy gamepass [ID]</b> from the <b>Gamepasses</b> block category after a touch, UI click or proximity prompt event. Code scripts use <code>game.promptGamepass(id)</code>.</li>
+        <li>Use <b>if player owns gamepass [ID]</b> or <code>game.ownsGamepass(id)</code> to apply perks when the player joins. Use <b>when gamepass [ID] is purchased</b> or <code>game.onGamepassPurchased(id, fn)</code> to apply them immediately after purchase.</li>
+        <li>Press <b>Play</b> to test. The purchase dialog says <b>No Shapes will be spent</b>. Test ownership lasts only until Stop. Use the same ID in the published game for real purchases.</li>
+      </ol>
+      <div class="dcCode" data-label="Touch pad or shop button"><pre><code class="lua">local passId = "PASTE-PASS-ID"
+
+local function applyPerk()
+  if game.ownsGamepass(passId) then
+    game.walkSpeed(24)
+  end
+end
+
+applyPerk()
+game.onRespawn(applyPerk)
+game.onGamepassPurchased(passId, applyPerk)
+game.onTouch("VIPPad", function()
+  game.promptGamepass(passId)
+end)
+game.onClick("BuyVIP", function()
+  game.promptGamepass(passId)
+end)</code></pre></div>
+      <p>A pass has a permanent UUID and can be bought once per account. Renaming it, changing its icon or price, or taking it off sale preserves existing ownership. Passes can only be prompted by their own game. Live creators cannot buy their own pass; Studio can simulate that purchase.</p>
+      <div class="dcNote"><b>Server setup.</b> Run <code>supabase_gamepasses.sql</code> after <code>supabase_schema.sql</code>, then <code>supabase_studio_drafts.sql</code> for private drafts and passes before publishing. Drafts and their gamepasses are visible only to their creator. Live purchases require a published game. Payments and ownership commit together in Supabase. Prices are checked again at checkout; duplicate purchases and insufficient funds are rejected. Creators earn 80%; the <b>Triancle</b> account receives the remaining 20%.</div>
+      <div class="dcNote"><b>Runtime scope.</b> These game APIs affect the current player, like the existing touch and UI events. The current game runtime executes creator scripts in the player client; any future server-owned rewards must verify ownership in the server using the purchase inventory.</div>
+    </section>
+
+    <section class="dcSection" id="save">
+      <h2>Save &amp; publish</h2>
+      <ul class="dcList">
+        <li><b>Ctrl+S</b> or <b>File → Save</b> saves a private draft to your account, updates this device's cache and refreshes its thumbnail.</li>
+        <li>Studio autosaves a dirty game every 15 seconds.</li>
+        <li><b>File → Save and exit</b> saves and returns to the games page. <b>Exit to games</b> also saves first.</li>
+        <li><b>File → Publish to Triancle</b> makes a public playable version of the saved draft. The private project and published game share one permanent game ID.</li>
+        <li><b>View → Reset panel layout</b> restores the Explorer and Properties panels if you drag them somewhere awkward.</li>
+      </ul>
+      <div class="dcNote"><b>Private until published.</b> Creating, saving and editing a draft does not publish it. You can edit details and prepare gamepasses from Create at any time. Publish only when you want other people to play. Studio's map autosaves stay private even after the game has a public version.</div>
+    </section>
+
+    <section class="dcSection" id="team">
+      <h2>Team Create</h2>
+      <ol class="dcSteps">
+        <li>Open a game and press <b>Team</b> in the top bar.</li>
+        <li>Start a session. It appears automatically under <b>Open teams</b> for other signed-in Studio users.</li>
+        <li>Join an open team from that list. Invite links still work for direct invites.</li>
+        <li>Everyone in the session appears in the People list. Edits sync through Supabase Realtime.</li>
+        <li>The host's copy is the one saved locally. Changes are last-write-wins per object.</li>
+      </ol>
+      <div class="dcNote"><b>Conflict rule.</b> Do not edit the same part or script at the same time from two machines. The last change replaces the earlier one.</div>
+    </section>
+
+    <section class="dcSection" id="troubleshooting">
+      <h2>Troubleshooting</h2>
+      <div class="dcFaq">
+        <details open>
+          <summary>My click script does nothing</summary>
+          <p><code>onClick</code> and <b>when ... is clicked</b> listen to UI objects only. Name the TextButton, ImageButton, Frame or label exactly, then check the name in Properties. For parts, use <code>onTouch</code> or a ProximityPrompt.</p>
+        </details>
+        <details>
+          <summary>A touch script fires only once</summary>
+          <p>Touch events fire when the player enters the part. For continuous checks, use <code>game.every(0.2, function() ... game.isTouching("Lava") ... end)</code>.</p>
+        </details>
+        <details>
+          <summary>My variable arithmetic produces a wrong number</summary>
+          <p>Variables are strings. <code>game.getVar("Score")</code> returns a string. Convert with <code>tonumber()</code>, or use <code>game.changeVar</code>.</p>
+        </details>
+        <details>
+          <summary>A script says “no part with that name exists”</summary>
+          <p>The name in the block or API call does not match any part in the map. Check the Explorer name, including spaces. Names are unique per game in Studio.</p>
+        </details>
+        <details>
+          <summary>My UI is tiny or cut off on a phone</summary>
+          <p>Select the ScreenGui and check <b>AutoScale</b>. Use <b>Fit</b> for menus and HUDs, <b>Fill</b> for full-bleed backgrounds, and check the Phone device preview. Avoid offset values that only fit 1920 pixels.</p>
+        </details>
+        <details>
+          <summary>My light does nothing</summary>
+          <p>Check Brightness, Range and Enabled. A light inside a huge part still has a finite range. If you add a light with the old <b>attach a light</b> block, <code>game.setLight</code> cannot find it; use <code>game.addLight</code>.</p>
+        </details>
+        <details>
+          <summary>Where do print and errors go?</summary>
+          <p>Open the browser developer console (F12) and look for messages prefixed <code>[Luau ScriptName]</code> or <code>[Triancle script]</code>. Studio and Play both log there.</p>
+        </details>
+        <details>
+          <summary>My code loop freezes the game</summary>
+          <p>Every long loop needs <code>task.wait</code>. Use <code>while true do ... task.wait(0.1) ... end</code>. Never spin without yielding.</p>
+        </details>
+      </div>
+    </section>
+
+    <footer class="dcFooter">
+      <span>Triancle Studio documentation · v1.17.5</span>
+      <a href="studio.html">Open Studio</a>
+      <a href="#overview">Back to top</a>
+    </footer>
+  </main>
+</div>
+
+<script src="js/studio/docs-data.js?v=1.17.5-create1"></script>
+<script src="js/studio/docs.js?v=1.17.5-create1"></script>
+</body>
+</html>

@@ -34,7 +34,7 @@
       <button class="rsCardBtn" type="button" data-open="${esc(g.id)}" title="Edit ${esc(g.name)}">
         <span class="rsThumb">
           <img alt="" src="${esc(g.thumb || FALLBACK)}">
-          <span class="rsPrivacy">${LOCK}Private</span>
+          <span class="rsPrivacy">${LOCK}${g.publish && g.publish.id ? "Published" : "Private"}</span>
         </span>
         <span class="rsCardInfo">
           <span class="rsCardName">${esc(g.name || "Untitled game")}</span>
@@ -102,7 +102,7 @@
       body: `<div class="rsAbout">Delete <b>${esc(game.name)}</b>? This can't be undone.</div>`,
       buttons: [
         { label: "Cancel" },
-        { label: "Delete", danger: true, onClick: () => { studioRemove(id); render(); } },
+        { label: "Delete", danger: true, onClick: () => { studioRemove(id).then(() => { StudioUI.close(); render(); }, err => { StudioUI.dialog({ title: "Couldn't delete draft", body: '<div class="rsAbout">' + esc(err.message) + '</div>' }); }); return false; } },
       ],
     });
   }
@@ -165,8 +165,21 @@
   $("stBasicsSave").addEventListener("click", () => StudioUI.dialog({
     title: "Saving your game",
     body: `<div class="rsAbout">Press <span class="rsKey">Ctrl</span> + <span class="rsKey">S</span>, use <b>File &gt; Save</b>, or press Save in the Home ribbon.<br><br>
-      Your game is saved on this device. Leaving the editor saves it too.</div>`,
+      Your game saves privately to your account and this device. Leaving the editor saves it too. You can edit its details from Create without publishing.</div>`,
   }));
 
+  let pendingEdit = new URLSearchParams(location.search).get("edit");
+  window.addEventListener("studio-games-changed", e => {
+    render();
+    let status = $("stCloudStatus");
+    if (!status) { status = document.createElement("p"); status.id = "stCloudStatus"; status.className = "rsAbout"; status.setAttribute("role", "status"); $("stRecentTitle").after(status); }
+    if (e.detail && e.detail.error) status.textContent = "Cloud sync unavailable. Your drafts on this device are still editable.";
+    else if (e.detail && e.detail.synced) status.textContent = "Private drafts saved to your account.";
+    else if (e.detail && e.detail.syncing) status.textContent = "Syncing your private drafts…";
+    if (pendingEdit && (e.detail.synced || e.detail.error) && !StudioEditor.isOpen()) {
+      const game = studioGet(pendingEdit);
+      if (game) { pendingEdit = null; openGame(game); }
+    }
+  });
   render();
 })();

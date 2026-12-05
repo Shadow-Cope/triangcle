@@ -8,7 +8,8 @@ Supabase for accounts, saving and multiplayer. The frontend has no bundling step
 ```
 index.html            page markup + the <script> list (load order lives here)
 studio.html           Triancle Studio home + editor (own small page, plain scripts)
-css/                  base, popups, theme, menu, chat, social, shop, studio
+studio-docs.html      Studio documentation, API reference and block index
+css/                  base, popups, theme, menu, chat, social, shop, studio, docs
 js/
   data/               generated data (player model, Sharknado map)
   core/               config, renderer, network, input, camera, main loop, start-up (main.js)
@@ -101,7 +102,8 @@ clear 512 × 512 canvas, **Labeled guide** = the cell guide), paint in the cells
 ## Triancle Studio (first version)
 
 Studio is a second desktop app for making games. `studio.html` is its own page, so it also opens in a browser
-while you're building.
+while you're building. The documentation lives at `studio-docs.html`; Studio links to it from the top bar,
+the Home sidebar and **Help > Studio documentation**.
 
 **Access:** you must sign in with a normal Triancle account (accounts are still created on the main website).
 Only players with the **Alpha Publisher** badge can open Studio:
@@ -115,8 +117,9 @@ also carries `can_publish` for future publishing tools.
 The first version has:
 
 - **Your games** - create a game (name + Baseplate template), then see every saved game as a card with a viewport
-  thumbnail. Click a card to edit, or the ⋮ menu to delete. Games are kept in `localStorage`
-  (`triangle_studio_games`); cloud saving and publishing come later.
+  thumbnail. Click a card to edit, or the ⋮ menu to delete an unpublished draft. Games have an account-scoped
+  local cache (`triangle_studio_games:<user-id>`) and sync privately through `studio_games`. They appear in
+  **Create** before publishing. Run `supabase_studio_drafts.sql` after the gamepass migration.
 - **Editor** - a Studio-style shell with a File/Edit/View/Test/Help menu, Home ribbon, Explorer + Properties dock
   and status bar. The viewport holds a 512 × 512 gray baseplate using the project's `stud.png` top / `inlet.png`
   bottom textures, a sky and sun, plus a 3D orientation gizmo.
@@ -125,8 +128,10 @@ The first version has:
     has a **Shape** row to change an existing part: Part (block), Ball, Cylinder, Wedge and Corner wedge.
     `Delete` removes the selected part.
   - **Properties**: name, shape, position, size, orientation, colour, material (plastic, smooth plastic, metal, neon,
-    glass), texture (studs, inlet, smooth), transparency, anchored and can-collide are editable. Changes sync
-    with the gizmos and are saved into the game map.
+    glass), texture (studs, inlet, smooth, **brick, cracked glass, dirt, grass, wood, sand, marble, metal**),
+    transparency, anchored and can-collide are editable. Surface textures are procedural and tint with the part
+    colour, so they work in the Studio preview and in the published game with no downloads. Changes sync with the
+    gizmos and are saved into the game map.
   - **Panels**: drag the bar on the left of the dock to resize Explorer/Properties, drag the bar between them to
     change their heights, drag the Properties header into the viewport to float it (drag it back over the dock to
     re-dock, or use the dock button). View > Reset panel layout restores the defaults. Sizes and float position
@@ -162,8 +167,8 @@ The first version has:
     and parts. Scripts run in the playtest and in published games - server scripts first, then local ones.
     **Home &gt; Open a Template &gt; Relay Ascent** is a finished showcase using all of it (obby, sequence puzzle,
     moving platform, pads, charge pips, timer, lifting door, help/reset buttons, trophy).
-  - **UI objects**: insert Frame, **ScrollingFrame**, TextLabel, TextButton, ImageLabel, ImageButton and Folder from a
-    ScreenGui or Frame. Any visual object can also hold **UICorner**, **UIStroke**, **UIGradient**, **UIPadding**,
+  - **UI objects**: insert Frame, **ScrollingFrame**, TextLabel, TextButton, **TextBox**, ImageLabel, ImageButton and Folder from a
+    ScreenGui or Frame. TextBox is an editable input with PlaceholderText, Text, TextSize, **TextScaled**, TextColor3, alignment and ClearTextOnFocus. Any visual object can also hold **UICorner**, **UIStroke**, **UIGradient**, **UIPadding**,
     **UIListLayout**, **UIGridLayout**, **UIAspectRatioConstraint** and **UIScale** (use the row's **+** or
     right-click > Insert Object). ScrollingFrames have **CanvasSize**, **CanvasPosition**, **ScrollBarThickness** and
     **ScrollingDirection**; scripts can listen with **when &lt;object&gt; is scrolled** and jump with **scroll to x/y**.
@@ -171,6 +176,46 @@ The first version has:
     **ObjectText**, **HoldDuration**, **MaxActivationDistance**, **Enabled** and **Key** in Properties. In play it
     floats above the part and fires the **when prompt on &lt;part&gt; is triggered** hat; runtime blocks can change its
     action/object text, hold duration, distance, key and enabled state.
+  - **Community plugins**: the **Community** button opens a left dock beside the viewport. Browse published plugins, install or remove them, enable/disable installed plugins, and read or write 1–5 star reviews. To publish, write a normal **Script** in Code mode against the `studio.*` API, then right-click it in the Explorer and choose **Test plugin** / **Make plugin**. After the first publish, the menu item becomes **Publish plugin** and updates the store entry. Plugins can build their own draggable windows with labels, buttons, inputs, checkboxes, sliders, dropdowns and images; create, edit, rename, duplicate and delete parts, folders, lights, prompts, UI objects and scripts; and import images through the image picker. Plugin Scripts are skipped by the game runtime. Run `supabase_plugins.sql` once in Supabase to create the store tables and publish/rate/download functions.
+  - **Quick UI**: Studio includes a bundled **Quick UI** plugin, installed once on first run and opened from the **Plugins** ribbon tab. It lists every UI object, creates new ones, edits Position/Size/AnchorPoint/rotation/colours/text/image/visibility, applies anchor presets, adds UI modifiers, imports images and deletes objects.
+  - **Team Create**: the **Team** button in the top-right starts a live session for the open game. Active sessions appear
+    automatically under **Open teams** for other signed-in Studio users; invite links still work for direct invites.
+    Guests join the same game, see everyone in the People list, and edits sync both
+    ways through Supabase Realtime; the host's copy is the one saved on disk. Last edit wins, so avoid changing the
+    same part at the same time.
+  - **Block search & building blocks**: the block palette has a search box. 64 new blocks cover maths and
+    positions, UI values from variables, spawning rocks, debris, particles, falling parts and beams, explosions,
+    water/lava parts, screen shake, flashes, fog/sky, pushing parts, damage zones and light objects. Combine them
+    with loops, variables and waits to build your own tornadoes, floods, meteor showers and storms instead of using
+    one-click disaster blocks.
+  - **Light objects**: press **+** on any part to insert a **PointLight**, **SpotLight** or **SurfaceLight**, then set
+    its colour, brightness, range, face, angle, shadows and enabled state in Properties. Lights are part children,
+    so they move with the part, work in Studio and in play, and can be changed at runtime with the light blocks or
+    `game.addLight` / `game.setLight` / `game.removeLight`. Studio also has a **Desktop / Tablet / Phone** preview
+    above the viewport for checking UI.
+  - **Luau code scripts**: every Script/LocalScript has a **Blocks / Code** switch in the editor. Code mode uses a
+    CodeMirror Luau editor with Roblox-style syntax colours, bracket matching, line numbers, `<b>task.wait</b>`,
+    <b>task.spawn</b>, <b>task.delay</b>, and a <b>game.*</b> API for variables, parts, UI, player, effects, lights
+    and events (`game.onTouch`, `onClick`, `onPrompt`, `onKey`, `onDeath`, `onRespawn`, `onVariable`).
+  - **UI AutoScale**: every ScreenGui has an **AutoScale** property (`Fit`, `Fill` or `Off`). `Fit` keeps the design
+    at a 1920x1080 reference and scales it to the screen so buttons, text and spacing keep their proportions on
+    desktop, tablet and phone. Use the preview buttons above the viewport to compare devices.
+  - **UI editing controls**: bounded properties (including UI and part transparency) have live sliders with exact
+    numeric fields. UI dragging shows guides and snaps to parent/sibling edges and centers; resizing preserves
+    anchors and UDim2 scale components and respects aspect ratios. **Snap** in the preview toolbar toggles the
+    feature; hold **Alt** to bypass it. **Center X / Center Y** center an object responsively in its parent.
+    Arrow keys nudge by 1 offset pixel, Shift+Arrow by 10, and Escape cancels a drag. List/grid-managed positions
+    are not changed by free dragging. `npm run test:studio-ui:browser` checks these controls against the real
+    Studio UI in Edge, including scaled previews, resize geometry, undo and saved preferences.
+  - **Child UI scaling**: resizing a frame scales child positions, sizes, text, images and nested containers together.
+    **ScaleChildren** defaults to enabled; **ChildScaleMode** defaults to **Fit** (preserves proportions and centers
+    content), with **Stretch** available for independent axis scaling. Disable ScaleChildren for fixed pixel offsets.
+    Each container saves its design canvas in the game data, so Studio, playtests and published games use the same
+    layout, including resizing from Code or Blocks. `npm run test:ui-child-scaling:browser` checks resizing, nested
+    content, old overflowing frames, scrolling, undo, save/reload and both runtime paths in Edge.
+  - **Block editor**: select a block and **Copy / Cut / Paste / Duplicate** from the new toolbar, right-click or
+    `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D`. Use the **↑ / ↓** buttons or `Alt+Up` / `Alt+Down` to move a block
+    without dragging; dragging also auto-scrolls the stack when you reach the edge.
   - **Camera**: `WASD` move, right-drag look, middle-drag pan, `Q`/`E` down/up, wheel zoom, `Shift` faster.
     `Ctrl+S` / File > Save stores the game and refreshes its card thumbnail; Help > Camera controls lists them all.
   - **Play testing**: **Play** (Home ribbon, Test > Play game, or `F5`) runs the real game on the map you built:
@@ -185,12 +230,14 @@ The first version has:
     the map is handed to the game through `sessionStorage` (`triangle_studio_playtest`), and the two pages
     talk with `postMessage`.
 
-Code: `css/studio.css`, `js/studio/auth.js` (sign-in + Alpha Publisher gate), `js/studio/store.js` (saved games),
-`js/studio/ui.js` (Studio dialogs), `js/studio/editor.js` (Three.js viewport/camera/tools/panels),
+Code: `css/studio.css`, `js/studio/auth.js` (sign-in + Alpha Publisher gate), `js/studio/team.js` (Team Create),
+`js/studio/store.js` (saved games), `js/studio/ui.js` (Studio dialogs), `js/studio/editor.js` (Three.js viewport/camera/tools/panels),
 `js/studio/play.js` (embeds the real game for play tests), `js/studio/menu.js` (home screen),
 `js/core/playtest.js` (the `?playtest=1` boot that skips accounts/home/multiplayer). The game part rows match the
 normal map format (with extra Studio-only values at the end for material/texture/name), so a later Studio version
 can publish straight into `custom_games`.
+
+`js/core/ui-scaling.js` shares child canvas sizing and transforms between the Studio and game UI renderers.
 
 ## Database (Supabase) setup
 
@@ -203,6 +250,13 @@ The repo can build a brand-new Supabase project from scratch: run, in this order
 3. `supabase_clothing.sql` - clothing values for `ugc_items.attach` and PNG uploads.
 4. `supabase_recovery.sql` - `owner_reset_password()` and the `owner_actions` audit table. The Owner can then
    set a temporary password for any account from the Owner tab.
+5. `supabase_favorites.sql` - the `game_favorites` table used by the star button and the Favorites shelf.
+6. `supabase_groups.sql` - player groups, the 100-Shapes `create_group()` charge, joining and group pages.
+7. `supabase_plugins.sql` - the Studio Community plugin store and the publish/rate/download functions.
+8. `supabase_gamepasses.sql` - permanent gamepasses, account ownership and atomic Shapes purchases.
+9. `supabase_studio_drafts.sql` - private account drafts, Studio/Create sync and gamepasses before publishing.
+10. `supabase_images.sql` - reusable uploaded images, permanent asset IDs and the `creator-images` storage bucket.
+11. `supabase_platform_fees.sql` - routes platform fees and sale taxes to the **Triancle** account. For an existing installation, run this before rerunning the updated image migration.
 
 Then in **Authentication**: turn **Confirm email** off (the site signs up as
 `<username>@players.bounded.app`, so no confirmation mail can ever arrive), turn **Secure email change** off
@@ -224,7 +278,8 @@ SendGrid, your own SMTP) for reliable delivery; the built-in mailer is heavily r
 
 ## Publishing to Triancle (Studio > File > Publish to Triancle)
 
-Studio games are drafts on the device; publishing puts the map on the website.
+Studio saves games privately to your account, with a local cache for offline work. Creating or saving a game
+makes it available in **Create** without publishing. Publishing explicitly updates its public playable map.
 
 1. Run `supabase_publish.sql` once in the Supabase SQL editor. It adds `description`, `max_players`,
    `updated_at` and `created_by` to `custom_games`, adds policies so players can publish and update only
@@ -235,14 +290,114 @@ Studio games are drafts on the device; publishing puts the map on the website.
    Studio game updates the same row instead of making a duplicate.
 3. The website lists it with the other games; the game page shows the description and "1 – N" players.
    When a server is already at the cap, a joining player is sent back with "This server is full".
+4. **Create** in the navigation and account menu lists everything you published. Pick a card to edit the
+   name, byline, description, game icon and max players without opening Studio, or manage its gamepasses. Old
+   `#/mygames` links still work; `#/create/<game-id>` opens a game directly. Private drafts appear alongside published games. **Favorite** stars a game; favorited games
+   get their own shelf on the Games page and sync through `game_favorites`.
+5. **Groups** is a new tab. Creating one costs 100 Shapes (charged in Supabase); groups have a name, description
+   and members. Open a group page and use **Copy invite link** — anyone who opens `#/group/<id>` can join.
 
 Until the SQL is run, publishing still works but only the basics are saved (name, owner, map, thumbnail);
 Studio tells you when that happened. Nothing is deleted from the website by publishing - it only adds or
 updates the one game you are publishing.
 
 Every part property now carries into the game: colour, shape (ball, block, cylinder, wedge, corner wedge),
-material (plastic, smooth plastic, metal, neon, glass), texture (studs, inlet, smooth), transparency and
-can-collide. Wedges get a stepped collider that follows the slope, so ramps can be walked up.
+material (plastic, smooth plastic, metal, neon, glass), texture (studs, inlet, smooth, brick, cracked glass,
+dirt, grass, wood, sand, marble, metal), transparency and can-collide. Wedges get a stepped collider that follows
+the slope, so ramps can be walked up.
+
+## Create and gamepasses
+
+Run `supabase_gamepasses.sql` after the base schema, then `supabase_studio_drafts.sql`. The former adds `gamepasses`,
+`gamepass_inventory`, ownership policies, `owns_gamepass()` and `buy_gamepass()`.
+It is safe to rerun and does not reset games. The new page lives at `#/create`;
+its controller and shared purchase runtime are `js/ui/create.js` and
+`js/game/gamepasses.js`, loaded before the live game bundle in `index.html`.
+
+Choose a private draft or published game, add a pass with a name, description, icon and whole-number
+Shapes price (0–1,000,000), then copy its UUID. IDs survive edits and taking a pass
+off sale; existing buyers keep ownership. Each pass belongs to one game.
+
+```lua
+local passId = "PASTE-PASS-ID"
+game.onClick("BuyVIP", function()
+  game.promptGamepass(passId)
+end)
+game.onGamepassPurchased(passId, function()
+  game.toast("Thank you!")
+end)
+```
+
+`game.ownsGamepass(passId)` checks the current player's loaded ownership. Visual
+coding has matching **prompt player to buy gamepass**, **if player owns gamepass**
+and **when gamepass is purchased** blocks under **Gamepasses**. Full examples,
+including touch pads and restoring perks on respawn, are in
+`studio-docs.html#gamepasses`. These APIs target the local player, like the existing
+runtime events; server-owned rewards must verify the database inventory themselves.
+
+Studio passes its permanent project ID into the playtest iframe, including before publishing. Test purchases use
+memory-only ownership that resets on Stop, without calling the payment RPC.
+Live purchases use the account wallet and preserve the existing 80% creator / 20%
+tax split. Supabase validates the game, sale state, expected price, balance and
+prior ownership; payment, receipts and the entitlement commit in one transaction.
+
+The focused checks use optional development dependencies (no production build step):
+
+```sh
+npm install --no-save --package-lock=false @electric-sql/pglite@0.6.1 playwright@1.65.2
+npm run test:gamepasses:db
+# Start npm run dev in another terminal. Browser checks use installed Microsoft Edge.
+npm run test:gamepasses:browser
+```
+
+`TRIANCLE_TEST_NODE_MODULES` can point to an isolated dependency directory.
+`TRIANCLE_TEST_BASE_URL` changes the test server URL; `TRIANCLE_TEST_SCREENSHOTS`
+saves review screenshots. Database checks run in an isolated PostgreSQL WASM
+instance. Browser checks block the live Supabase project and use a fake account
+and wallet, while executing the real UI, game runtime, blocks and Luau interpreter.
+
+`npm run test:drafts:browser` checks unpublished games across separate website and Studio storage,
+private cloud restore, account switching, metadata edits, and offline legacy drafts.
+
+Private cloud drafts use `studio_games`, separate from publicly readable `custom_games`. Studio creates
+and updates the private map on Save/autosave; **Create** edits its metadata without publishing. For an
+already-published game, metadata updates apply to both entries in one RPC, while the public map changes
+only on Publish. Gamepasses reference the private project ID, which is the same ID used after publishing.
+Other users cannot read an unpublished draft or its passes, and live purchases require a published game.
+
+Existing unscoped local drafts are moved to the first signed-in account on that device once. New local
+caches are account-specific. If cloud sync is unavailable, the website can still edit drafts in that
+browser's cache; syncing to the separate Studio app or another device needs the drafts migration.
+
+## Uploaded images
+
+**Create → Images** (`#/create/images`) is separate from the games area. Each completed upload costs **10 Shapes**, paid to **Triancle**. Users upload a named PNG,
+JPEG or WebP up to 5 MB, then copy its UUID into an ImageLabel or ImageButton's **Image** property.
+The same value works in `game.guiProp(target, "Image", id)`, visual property blocks and Quick UI.
+Studio preview, playtests and published games use the shared resolver in `js/core/image-assets.js`.
+Existing URLs and inline images continue to work.
+
+On an existing project, run `supabase_platform_fees.sql`, then rerun the updated `supabase_images.sql`.
+The account named **Triancle** must exist. Uploads first reserve 10 Shapes and a pending `creator_images`
+row, normalize the file into a PNG with its proportions/transparency preserved (maximum 2048 pixels),
+write `<image-id>.png` in `creator-images`, then finalize the row. The library only lists completed
+uploads belonging to the signed-in user. Public game rendering resolves the ID directly to the
+immutable public storage URL, without a metadata request or account session. Pending upload
+failures are cleaned up where possible, returning the reserved Shapes. Interrupted uploads older than an
+hour are cleaned up and refunded when the owner next opens Images. The fee reaches Triancle and gets
+matching transaction receipts only on completion. Existing images are not charged retroactively.
+Finalized bytes cannot be overwritten by clients.
+
+Using the optional test dependencies described above:
+
+```sh
+npm run test:images:db
+npm run test:images:browser
+```
+
+The checks cover upload ownership, immutable content, failed-upload cleanup, PNG transparency and
+proportions, separate account libraries, mobile layout, Studio preview, anonymous runtime rendering,
+Code/Blocks and the actual playtest iframe. Full usage examples are in `studio-docs.html#images`.
 
 ## Desktop app (Windows + macOS)
 
@@ -294,7 +449,16 @@ Run `supabase_account.sql` once in the Supabase SQL editor (check the wallet tab
 
 ## Taxes, fees and notifications
 
-Run `supabase_taxes.sql` once in Supabase (after `supabase_catalog.sql` and `supabase_owner_tools.sql`). First make an account named
-`THETriancleTaxer` - it gets 20% of every sale (the maker gets 80%). Uploading costs 5 Shapes (clothes) / 150 (accessories); putting an item
-on sale or changing its price costs 15% of the new price. Prices: clothes 5-1,000,000, accessories 50-1,000,000. The SQL also charges existing
-items once, never takes a balance under 0, and sends the maker a notification (bell in the home header, red badge, "9+" max).
+Run `supabase_platform_fees.sql` after the base schema and installed feature migrations. The account named
+**Triancle** receives all new platform fees and sale taxes: UGC upload fees, listing/price-change fees,
+image uploads, username changes, group creation, and the 20% share of UGC/gamepass sales. Creators keep
+their existing 80% share. Existing fee amounts and exemptions remain unchanged; images cost 10 Shapes.
+
+Fee receipts debit the payer and credit Triancle inside the same database transaction. A missing Triancle
+account rolls back the operation rather than destroying the fee. Historical balances and receipts are
+preserved; this migration does not move earlier revenue from other accounts. After this migration, rerun
+`supabase_images.sql` to enable the image upload charge. Both migrations are safe to rerun.
+
+`npm run test:platform-fees:db` checks all fee sources, recipient balances, receipts, failed-operation
+rollback, restricted helper functions and migration reruns. Image tests also cover holds/refunds and
+insufficient funds before any bytes are uploaded.

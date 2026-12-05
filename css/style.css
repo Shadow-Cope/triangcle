@@ -850,6 +850,56 @@ body.avWide #home main { max-width: 1240px; }
 html.inapp .webonly { display: none !important; }
 #hGetApp { padding: 7px 14px; border: 1px solid var(--y); border-radius: 8px; color: var(--y); text-decoration: none; font-size: 15px; white-space: nowrap; }
 #hGetApp:hover { background: var(--y); color: #1a1203; }
+#hStudio { padding: 7px 14px; border: 1px solid #4aa8ff; border-radius: 8px; color: #4aa8ff; text-decoration: none; font-size: 15px; white-space: nowrap; }
+#hStudio:hover { background: #4aa8ff; color: #08131d; }
+#hDocs { padding: 7px 4px; color: var(--dim); text-decoration: none; font-size: 15px; white-space: nowrap; }
+#hDocs:hover { color: #fff; }
+#groupsList { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: stretch; margin-top: 18px; }
+.groupCreate { max-width: 760px; margin: 18px 0 22px; border: 1px solid var(--bd); border-radius: 16px; overflow: hidden; background: var(--panel); }
+.groupCreateHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 18px 20px; background: radial-gradient(120% 180% at 0% 0%, #332a18 0%, #202020 60%, #1a1a1a 100%); border-bottom: 1px solid var(--bd); }
+.groupCreateHead h4 { margin: 0 0 4px; font-size: 19px; }
+.groupCreateHead p { margin: 0; color: var(--dim); font-size: 13px; line-height: 1.4; }
+.groupPrice { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 999px; background: rgba(255,191,47,.12); border: 1px solid rgba(255,191,47,.4); color: var(--y); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.groupPrice .tcI { width: 15px; height: 15px; }
+.groupCreateFields { display: grid; gap: 14px; padding: 18px 20px 6px; }
+.groupCreateFields label { display: grid; gap: 6px; color: var(--dim); font-size: 12px; font-weight: 600; }
+.groupCreateFields input, .groupCreateFields textarea { box-sizing: border-box; width: 100%; padding: 11px 12px; border: 1px solid var(--bd); border-radius: 9px; background: var(--bg); color: var(--fg); font: inherit; font-size: 15px; outline: none; }
+.groupCreateFields textarea { min-height: 84px; resize: vertical; }
+.groupCreateFields input:focus, .groupCreateFields textarea:focus { border-color: var(--y); }
+.groupCreateFoot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 20px 18px; }
+.groupCreateFoot .btnP, .groupCreateFoot .btnG { min-height: 38px; padding: 0 18px; font-size: 14px; }
+.groupCreateFoot .note { margin: 0; font-size: 12px; }
+.groupCard { padding: 16px; border: 1px solid var(--bd); border-radius: 14px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.groupCardTop { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.groupAvatar { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(145deg, #3a2f1a, #2a2418); color: var(--y); font-size: 15px; font-weight: 800; }
+.groupCardTitle { min-width: 0; }
+.groupCardTitle h4 { margin: 0; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.groupCardTitle .muted { display: block; font-size: 12px; margin-top: 2px; }
+.groupDesc { margin: 0; min-height: 38px; color: var(--dim); font-size: 13px; line-height: 1.45; }
+.groupMeta { color: var(--dim); font-size: 13px; }
+.groupJoined { color: #4be08a; }
+.groupBtns { display: flex; gap: 8px; margin-top: 2px; }
+.groupBtns .btnG, .groupBtns .btnP { min-height: 34px; padding: 0 16px; font-size: 13px; }
+#pageGroup { max-width: 980px; margin: 0 auto; }
+#grpBack { margin: 0 0 16px; padding: 0; border: 0; background: none; color: var(--dim); font: 500 20px var(--px); cursor: pointer; }
+#grpBack:hover { color: var(--y); }
+#grpHero { border: 1px solid var(--bd); border-radius: 18px; overflow: hidden; background: var(--panel); }
+#grpTop { display: flex; align-items: center; gap: 16px; padding: 20px; background: radial-gradient(120% 140% at 0% 0%, #3a2f1a 0%, #202020 55%, #1a1a1a 100%); border-bottom: 1px solid var(--bd); }
+#grpBadge { flex: none; width: 64px; height: 64px; border-radius: 16px; display: grid; place-items: center; background: linear-gradient(145deg, #4a3a1d, #2a2418); color: var(--y); font-size: 24px; font-weight: 800; box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
+#grpHead { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+#grpHead h2 { margin: 0 0 3px; font-size: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#grpBody { padding: 18px 22px 22px; }
+.grpStats { display: flex; gap: 24px; margin: 4px 0 14px; color: var(--dim); font-size: 13px; flex-wrap: wrap; }
+.grpStats b { color: var(--fg); }
+#grpActions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.grpMembersTitle { margin: 20px 0 10px; font-size: 18px; }
+.groupMembers { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.groupMember { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--bd); border-radius: 10px; background: var(--bg); min-width: 0; }
+.groupMember img { flex: none; width: 36px; height: 36px; border-radius: 10px; object-fit: cover; background: #222; }
+.gmInfo { min-width: 0; display: flex; flex-direction: column; }
+.gmInfo b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gmRole { font-size: 11px; color: var(--dim); }
+@media (max-width: 620px) { #grpTop { flex-wrap: wrap; } #grpHead { flex-direction: column; align-items: flex-start; } }
 
 #appPrompt { position: fixed; inset: 0; z-index: 100000; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(8, 6, 3, .78); backdrop-filter: blur(3px); }
 #appPrompt.on { display: flex; }
@@ -1123,6 +1173,22 @@ html.touch #board { display: none; }
 .gcard2:hover .gcArt { border-color: var(--y); transform: translateY(-2px); box-shadow: 0 8px 22px rgba(0,0,0,.35); }
 .gcard2:hover .gcName { color: var(--y); }
 .gcWide .gcArt { aspect-ratio: 16 / 9; }
+.gcFav { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(12,10,5,.7); color: var(--y); font-size: 15px; line-height: 1; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.myGamesList { display: grid; gap: 14px; margin-top: 20px; }
+.myGameCard { display: flex; gap: 16px; padding: 14px; border: 1px solid var(--bd); border-radius: 14px; background: var(--panel); }
+.myGameArt { flex: none; align-self: flex-start; width: 176px; aspect-ratio: 16 / 9; border: 1px solid var(--bd); border-radius: 10px; overflow: hidden; background: var(--accent, #2a2418); position: relative; display: grid; place-items: center; }
+.myGameArt img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.myGameArt .gcFallback { font-size: 34px; font-weight: 800; color: rgba(255,255,255,.55); }
+.myGameFields { flex: 1; min-width: 0; display: grid; gap: 9px; }
+.myGameFields label { display: grid; gap: 4px; color: var(--dim); font-size: 12px; }
+.myGameFields input, .myGameFields textarea { box-sizing: border-box; width: 100%; padding: 9px 10px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; outline: none; }
+.myGameFields textarea { min-height: 76px; resize: vertical; }
+.myGameFields input:focus, .myGameFields textarea:focus { border-color: var(--y); }
+.myGameRow2 { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.myGameActions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.myGameActions .note { margin: 0; font-size: 12px; }
+.myGameActions .btnP, .myGameActions .btnG { min-height: 34px; padding: 0 14px; font-size: 13px; }
+@media (max-width: 720px) { .myGameCard { flex-direction: column; } .myGameArt { width: 100%; } }
 
 #hTabs button { white-space: nowrap; }
 @media (max-width: 1120px) and (min-width: 761px) {
@@ -1160,6 +1226,8 @@ body.playtest #c { position: fixed; inset: 0; }
 .ggScreen { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; }
 .ggObj { position: absolute; box-sizing: border-box; display: flex; pointer-events: none; }
 .gg-TextLabel, .gg-TextButton { align-items: center; justify-content: center; }
+.gg-TextBox input::placeholder { color: rgba(255,255,255,.42); }
+.gg-TextBox input { caret-color: #fff; }
 .gg-ImageLabel, .gg-ImageButton { background-position: center; background-repeat: no-repeat; }
 .gg-ImageLabel > img, .gg-ImageButton > img { border: 0; }
 .gg-ScrollingFrame { display: block; overflow: hidden; }

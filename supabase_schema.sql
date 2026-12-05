@@ -215,12 +215,32 @@ begin
   return coalesce(v, 0);
 end $$;
 
+create or replace function public.platform_treasury_id()
+returns uuid language plpgsql stable security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  select id into v_id from public.player_profiles where lower(username) = 'triancle' limit 1;
+  if v_id is null then raise exception 'triancle_account_missing'; end if;
+  return v_id;
+end $$;
+revoke all on function public.platform_treasury_id() from public, anon, authenticated;
+
+-- Fee callers debit the payer first. This receipt function credits the same
+-- amount to Triancle and records both sides in the caller's transaction.
 create or replace function public.tx_log(p_user uuid, p_kind text, p_amount bigint,
                                          p_desc text, p_item text default null, p_other uuid default null)
-returns void language sql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public as $$
+declare v_treasury uuid;
+begin
+  if p_kind = 'fee' and p_amount < 0 then
+    v_treasury := public.platform_treasury_id();
+    perform public.wallet_add(v_treasury, -p_amount);
+    insert into public.transactions(user_id, kind, amount, description, item_id, other_user)
+      values(v_treasury, 'other', -p_amount, p_desc, p_item, p_user);
+  end if;
   insert into transactions (user_id, kind, amount, description, item_id, other_user)
-  values (p_user, p_kind, p_amount, p_desc, p_item, p_other);
-$$;
+  values (p_user, p_kind, p_amount, p_desc, p_item, coalesce(v_treasury, p_other));
+end $$;
 
 revoke all on function public.wallet_add(uuid, bigint) from public, anon, authenticated;
 revoke all on function public.tx_log(uuid, text, bigint, text, text, uuid) from public, anon, authenticated;
@@ -467,7 +487,7 @@ begin
   perform tx_log(auth.uid(), 'purchase', -v_item.price, 'Bought ' || v_item.name, v_item.id, v_item.creator);
   perform tx_log(v_item.creator, 'sale', v_cut, 'Sold ' || v_item.name, v_item.id, auth.uid());
 
-  select id into v_taxer from player_profiles where lower(username) = lower('THETriancleTaxer') limit 1;
+  if v_item.price > 0 then v_taxer := public.platform_treasury_id(); end if;
   if v_taxer is not null and v_item.price - v_cut > 0 then
     perform wallet_add(v_taxer, v_item.price - v_cut);
     perform tx_log(v_taxer, 'other', v_item.price - v_cut, 'Sale tax: ' || v_item.name, v_item.id, auth.uid());

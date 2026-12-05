@@ -238,7 +238,7 @@ fn public_path(requested: &str) -> Option<PathBuf> {
     };
     if !matches!(
         first,
-        "index.html" | "download.html" | "studio.html" | "css" | "js" | "assets"
+        "index.html" | "download.html" | "studio.html" | "studio-docs.html" | "css" | "js" | "assets"
     ) {
         return None;
     }

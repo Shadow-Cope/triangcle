@@ -45,7 +45,7 @@ function appPromptEl() {
   let el = document.getElementById("appPrompt"); if (el) return el;
   el = document.createElement("div"); el.id = "appPrompt"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "apTitle");
   el.innerHTML = '<div class="apCard"><button class="apX" type="button" aria-label="Close">&times;</button>'
-    + '<img class="apIcon" alt="" src="assets/img/app-icon.png">'
+    + '<img class="apIcon" alt="" src="assets/img/app-icon.png?v=1.17.2">'
     + '<h2 id="apTitle">Play in the <img class="apName" alt="Triancle" src="assets/img/logo.png"> app</h2><p id="apText"></p><div id="apStatus"></div>'
     + '<div class="apBtns"><a id="apDl" class="apP"></a><button id="apOpen" class="apG" type="button">Open Triancle</button></div>'
     + '<div class="apMore"><a id="apDl2"></a><a href="download.html">All downloads</a></div></div>';

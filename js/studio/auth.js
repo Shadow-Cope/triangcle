@@ -56,6 +56,8 @@ const StudioAuth = (function () {
     $("stAccountUser").textContent = name;
     $("stAccountSub").textContent = "Alpha Publisher";
     $("stAccountAvatar").textContent = (name || "T").slice(0, 1).toUpperCase();
+    const top = $("stMenuAvatar");
+    if (top) { top.textContent = (name || "T").slice(0, 1).toUpperCase(); top.title = name || "Studio"; }
     $("stAccountBadge").hidden = false;
   }
 
@@ -66,6 +68,9 @@ const StudioAuth = (function () {
     $("stAccountMenu").hidden = true;
     $("stAccount").setAttribute("aria-expanded", "false");
     setState("open");
+    studioConnect(user, sb);
+    if (window.StudioTeam && StudioTeam.onSignedIn) { try { StudioTeam.onSignedIn(user, name); } catch (_) {} }
+    if (window.StudioPlugins && StudioPlugins.onSignedIn) { try { StudioPlugins.onSignedIn(user, name); } catch (_) {} }
   }
 
   function closeAccountMenu() {
@@ -154,9 +159,11 @@ const StudioAuth = (function () {
     try { if (sb) await sb.auth.signOut({ scope: "local" }); } catch (_) {}
     currentUser = null;
     currentName = "";
+    studioUseAccount(null, null);
     if (window.StudioEditor && StudioEditor.isOpen && StudioEditor.isOpen()) {
       try { StudioEditor.close(false); } catch (_) {}
     }
+    if (window.StudioTeam && StudioTeam.onSignedOut) { try { StudioTeam.onSignedOut(); } catch (_) {} }
     showLogin();
   }
 
@@ -194,6 +201,7 @@ const StudioAuth = (function () {
 
     sb.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT") {
+        studioUseAccount(null, null);
         currentUser = null;
         currentName = "";
         if (window.StudioEditor && StudioEditor.isOpen && StudioEditor.isOpen()) {
@@ -224,3 +232,4 @@ const StudioAuth = (function () {
 })();
 
 StudioAuth.init();
+window.StudioAuth = StudioAuth;

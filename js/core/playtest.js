@@ -44,7 +44,7 @@
     const map = data.map;
     if (data.spawnHere && Array.isArray(data.spawn) && data.spawn.length === 3) map.spawn = data.spawn;
 
-    curGame = { id: "studio", room: "studio-local", custom: true, map };   // same object shape as a custom game
+    curGame = { id: data.gameId || "studio", room: "studio-local", custom: true, map };   // same object shape as a custom game
     buildWorld(curGame);                                                   // the real map builder: parts + collision
     inGame = true;
     last = performance.now();
@@ -54,6 +54,7 @@
 
     // Esc stops the playtest (Studio style) instead of opening the in-game menu
     window.addEventListener("keydown", e => {
+      if (document.querySelector(".passOverlay")) return;
       if (e.key !== "Escape" && e.code !== "Escape") return;
       e.preventDefault();
       e.stopImmediatePropagation();
