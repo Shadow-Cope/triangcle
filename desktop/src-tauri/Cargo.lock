@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.17.5"
+version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c"
 dependencies = [
@@ -2932,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "portable-atomic"
-version = "1.17.5"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 
@@ -3277,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "rustls-pki-types"
-version = "1.17.5"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
 dependencies = [
