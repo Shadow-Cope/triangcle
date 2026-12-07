@@ -4,7 +4,7 @@
    Playtest boot (used by Triancle Studio)
    index.html?playtest=1 runs the real game - same bundle, same avatar,
    same physics/camera/HUD - but skips accounts, the app gate, the home
-   screen and multiplayer, and builds the map Studio just saved.
+   screen, and runs the map in a private native server room.
    Studio writes the map to sessionStorage and embeds this page.
    ===================================================================== */
 (function () {
@@ -44,7 +44,11 @@
     const map = data.map;
     if (data.spawnHere && Array.isArray(data.spawn) && data.spawn.length === 3) map.spawn = data.spawn;
 
-    curGame = { id: data.gameId || "studio", room: "studio-local", custom: true, map };   // same object shape as a custom game
+    const teamTest = data.teamTest;
+    window.__TEAM_TEST__ = !!teamTest;
+    window.__SERVER_RUNTIME__ = true;
+    curGame = { id: data.gameId || "studio", room: teamTest ? "studio-teamtest-" + teamTest.teamId + "-" + teamTest.id : "studio-local", custom: true, map };
+    await loadAccountSkin();               // identity must be ready before scripts start
     buildWorld(curGame);                                                   // the real map builder: parts + collision
     inGame = true;
     last = performance.now();
@@ -63,7 +67,11 @@
 
     requestAnimationFrame(frame);
     tell("ready", { spawn: map.spawn || null });
-    loadAccountSkin();                     // the signed-in player's colours, face, shirt/pants and accessories
+    {
+      CFG.ROOM = curGame.room;
+      NET.interval = 1 / CFG.NET_SEND_HZ;
+      TriancleTeamRuntime.start(teamTest || {preview:true,previewId:crypto.randomUUID(),gameId:data.gameId,map});
+    }
   };
 
   /* Studio and the playtest share the origin, so the Supabase session saved by the

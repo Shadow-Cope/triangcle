@@ -1,0 +1,43 @@
+const assert=require('node:assert/strict'),path=require('node:path');
+const {chromium}=require(process.env.TRIANCLE_TEST_NODE_MODULES?path.join(process.env.TRIANCLE_TEST_NODE_MODULES,'playwright'):'playwright');
+const base=process.env.TRIANCLE_TEST_BASE_URL||'http://localhost:3000';
+(async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});try{
+ const context=await browser.newContext({viewport:{width:1500,height:1000}});await context.route(/https:\/\/[^/]*supabase\.co\//,r=>r.abort());
+ const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/studio.html',{waitUntil:'networkidle'});
+ const ids=await page.evaluate(()=>{studioUseAccount({id:'11111111-1111-4111-8111-111111111111'},null);document.getElementById('stAuth').hidden=true;if(window.StudioPlugins)StudioPlugins.onGameOpen=()=>{};StudioEditor.open(studioNewGame('Scene joints'));const a=StudioEditor.pluginAddObject('Part','A','workspace'),b=StudioEditor.pluginAddObject('Part','B','workspace');for(const[name,x]of[['A',10],['B',14]]){StudioEditor.pluginSetPart(name,'X',x);StudioEditor.pluginSetPart(name,'Y',20);StudioEditor.pluginSetPart(name,'Z',0)}StudioEditor.pluginSetPart('B','Anchored',false);return {a,b}});
+ const row=id=>page.locator('#stTree [data-object="'+id+'"]');
+ await page.locator('[data-insert="instance:'+ids.a+'"]').click();await page.locator('#stInsertMenu [data-cls="WeldConstraint"]').click();
+ const weld=await page.evaluate(()=>InstanceTree.nodes(StudioEditor.game.map).find(n=>n.class==='WeldConstraint').id);
+ await page.locator('#stProps [data-gp="Part0"]').selectOption(ids.a);await page.locator('#stProps [data-gp="Part1"]').selectOption(ids.b);
+ assert.equal(await page.locator('[data-joint-active]').textContent(),'true');
+ await page.evaluate(()=>StudioEditor.pluginSetPart('A','X',20));assert.equal(await page.evaluate(()=>StudioEditor.pluginGetPart('B','X')),24);
+ await row(weld).click();await page.locator('#stProps [data-gp="Enabled"]').uncheck();await page.evaluate(()=>StudioEditor.pluginSetPart('A','X',30));assert.equal(await page.evaluate(()=>StudioEditor.pluginGetPart('B','X')),24);
+ await row(weld).click();await page.locator('#stProps [data-gp="Enabled"]').check();await page.evaluate(()=>StudioEditor.pluginSetPart('A','X',40));assert.equal(await page.evaluate(()=>StudioEditor.pluginGetPart('B','X')),34);
+ await page.locator('[data-insert="service:workspace"]').click();await page.locator('#stInsertMenu [data-cls="Motor6D"]').click();
+ const motor=await page.evaluate(()=>InstanceTree.nodes(StudioEditor.game.map).find(n=>n.class==='Motor6D').id);
+ // Disconnect the weld, then edit a real Motor6D using its actual Properties UI.
+ await page.evaluate(id=>StudioEditor.pluginSetGui(id,'Enabled',false),weld);
+ await row(motor).click();await page.locator('[data-gp="Part0"]').selectOption(ids.a);await page.locator('[data-gp="Part1"]').selectOption(ids.b);
+ await page.locator('[data-joint-frame="C0"][data-axis="1"]').fill('3');await page.locator('[data-joint-frame="Transform"][data-axis="5"]').fill('90');
+ assert.equal(await page.evaluate(()=>StudioEditor.pluginGetPart('B','Y')),23);
+ const rotation=await page.evaluate(id=>InstanceTree.read(StudioEditor.game.map).entries.get(id).data[6],ids.b);assert.ok(Math.abs(rotation[1]+1)<1e-6);
+ console.log('Joint object checks passed: real insert menu, stable endpoint references, active/disabled welds, assembly movement and Motor6D offset/rotation controls.');
+ // Mixed-type selection, toggle, range, context menu and cross-object copy refs.
+ await row(ids.a).click();await row(ids.b).click({modifiers:['Control']});await row(motor).click({modifiers:['Control']});
+ assert.equal((await page.evaluate(()=>StudioEditor.selection())).length,3);assert.equal(await page.locator('#stTree [aria-selected="true"]').count(),3);
+ await row(motor).click({button:'right'});assert.equal((await page.evaluate(()=>StudioEditor.selection())).length,3);await page.keyboard.press('Escape');
+ await page.keyboard.press('Control+d');
+ const copied=await page.evaluate(()=>{const g=InstanceTree.read(StudioEditor.game.map),selection=StudioEditor.selection(),j=selection.map(id=>g.entries.get(id)).find(e=>e.data.class==='Motor6D');return {selection,props:j.data.props}});
+ assert.equal(copied.selection.length,3);assert.ok(copied.selection.includes(copied.props.Part0)&&copied.selection.includes(copied.props.Part1));assert.notEqual(copied.props.Part0,ids.a);
+ await page.keyboard.press('Delete');assert.equal(await page.evaluate(()=>StudioEditor.pluginPartNames().filter(n=>n==='A'||n==='B').length),2);
+ await page.keyboard.press('Control+z');assert.equal(await page.evaluate(()=>InstanceTree.nodes(StudioEditor.game.map).filter(n=>n.class==='Motor6D').length),2);
+ await row(ids.a).click();await row(ids.b).click({modifiers:['Control']});await row(ids.a).click({modifiers:['Control']});assert.deepEqual(await page.evaluate(()=>StudioEditor.selection()),[ids.b]);
+ const visible=await page.locator('#stTree [data-object]').evaluateAll(els=>els.map(el=>el.dataset.object));await row(visible[0]).click();await row(visible.at(-1)).click({modifiers:['Shift']});assert.equal((await page.evaluate(()=>StudioEditor.selection())).length,visible.length);
+ const folder=await page.evaluate(()=>StudioEditor.pluginAddObject('Folder','Targets','workspace'));await row(ids.a).click();await row(motor).click({modifiers:['Control']});await row(ids.a).dragTo(row(folder));
+ assert.deepEqual(await page.evaluate(({a,motor})=>{const g=InstanceTree.read(StudioEditor.game.map);return [g.entries.get(a).parent,g.entries.get(motor).parent]},{a:ids.a,motor}),[folder,folder]);
+ await page.evaluate(()=>StudioEditor.save(true));const gameId=await page.evaluate(()=>StudioEditor.game.id);await page.reload({waitUntil:'networkidle'});await page.evaluate(id=>{studioUseAccount({id:'11111111-1111-4111-8111-111111111111'},null);document.getElementById('stAuth').hidden=true;if(window.StudioPlugins)StudioPlugins.onGameOpen=()=>{};StudioEditor.open(studioGet(id))},gameId);
+ assert.equal(await page.evaluate(id=>InstanceTree.read(StudioEditor.game.map).entries.get(id).data.props.Part1,motor),ids.b);
+ await page.evaluate(()=>StudioEditor.pluginDeletePart('B'));assert.equal(await page.evaluate(id=>InstanceTree.read(StudioEditor.game.map).entries.get(id).data.props.Part1,motor),'');
+ await page.keyboard.press('Control+z');assert.equal(await page.evaluate(id=>InstanceTree.read(StudioEditor.game.map).entries.get(id).data.props.Part1,motor),ids.b);
+ assert.deepEqual(errors,[]);console.log('Multiple object selection checks passed: Ctrl/Shift selection, toggling, context menus, connected copies, delete/undo, group reparenting and saved joints.');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

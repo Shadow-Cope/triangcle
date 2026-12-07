@@ -9,7 +9,7 @@
   const FALLBACK = "assets/img/game-baseplate.png";
   const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
   const DOTS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="19" r="1.7" fill="currentColor"/></svg>';
-  let games = [];
+  let games = [], nav = "home", teamProjects = [];
 
   function modified(ts) {
     const d = new Date(ts || 0);
@@ -26,7 +26,9 @@
   }
 
   function render() {
-    games = studioLoadAll();
+    const teamIds = new Set(teamProjects.map(p => p.studio_id));
+    games = nav === "teams" ? teamProjects.map(p => ({id:p.id,name:p.name,thumb:p.thumb,team:true,updated:Date.parse(p.updated_at)||Date.now()}))
+      : studioLoadAll().filter(g => !g.teamId && !teamIds.has(g.id));
     const list = visibleGames();
     const searching = !!$("stSearch").value.trim();
 
@@ -34,14 +36,14 @@
       <button class="rsCardBtn" type="button" data-open="${esc(g.id)}" title="Edit ${esc(g.name)}">
         <span class="rsThumb">
           <img alt="" src="${esc(g.thumb || FALLBACK)}">
-          <span class="rsPrivacy">${LOCK}${g.publish && g.publish.id ? "Published" : "Private"}</span>
+          <span class="rsPrivacy">${LOCK}${g.team ? "Team Create" : g.publish && g.publish.id ? "Published" : "Private"}</span>
         </span>
         <span class="rsCardInfo">
           <span class="rsCardName">${esc(g.name || "Untitled game")}</span>
           <span class="rsCardMeta">${esc(modified(g.updated))}</span>
         </span>
       </button>
-      <button class="rsKebab" type="button" data-kebab="${esc(g.id)}" aria-label="Options for ${esc(g.name)}">${DOTS}</button>
+      ${g.team ? "" : `<button class="rsKebab" type="button" data-kebab="${esc(g.id)}" aria-label="Options for ${esc(g.name)}">${DOTS}</button>`}
       <div class="rsCardMenu" hidden>
         <button type="button" data-open="${esc(g.id)}">Edit</button>
         <button type="button" class="danger" data-del="${esc(g.id)}">Delete</button>
@@ -49,7 +51,7 @@
     </article>`).join("");
 
     if (!list.length) {
-      html = `<button class="rsEmptyCard" type="button" data-new>
+      html = nav === "teams" ? '<div class="rsAbout">No team projects.</div>' : `<button class="rsEmptyCard" type="button" data-new>
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <span>${searching ? "No games match your search" : "Create a new game"}</span>
       </button>`;
@@ -84,14 +86,19 @@
   }
 
   function setNav(name) {
+    nav = name;
     for (const b of document.querySelectorAll(".rsNavItem")) b.classList.toggle("on", b.dataset.nav === name);
-    const titles = { home: "Home", recents: "Recents", experiences: "Experiences", templates: "Templates" };
+    const titles = { home: "Home", recents: "Recents", experiences: "Experiences", templates: "Templates", teams: "Team Create" };
     $("stPageTitle").textContent = titles[name] || "Home";
-    if (name === "experiences") $("stRecentTitle").textContent = "Your Games";
+    if (name === "teams") $("stRecentTitle").textContent = "Team projects";
+    else if (name === "experiences") $("stRecentTitle").textContent = "Your Games";
     else if (name === "recents") $("stRecentTitle").textContent = "Recent Games";
     else $("stRecentTitle").textContent = "My Recent Games";
     if (name === "templates") $("stTemplateSection").scrollIntoView({ behavior: "smooth", block: "start" });
     else $("stContent").scrollTo({ top: 0, behavior: "smooth" });
+    $("stTemplateSection").hidden = name === "teams";
+    render();
+    if (name === "teams") window.StudioTeam?.refreshProjects();
   }
 
   function deleteGame(id) {
@@ -134,7 +141,11 @@
     const del = e.target.closest("[data-del]");
     if (del) { closeCardMenus(); deleteGame(del.dataset.del); return; }
     const open = e.target.closest("[data-open]");
-    if (open) { const g = studioGet(open.dataset.open); if (g) openGame(g); return; }
+    if (open) {
+      if (nav === "teams") { StudioEditor.onExit = render; StudioTeam.joinSession(open.dataset.open); }
+      else { const g = studioGet(open.dataset.open); if (g) openGame(g); }
+      return;
+    }
     if (e.target.closest("[data-new]")) openCreate();
   });
 
@@ -169,6 +180,11 @@
   }));
 
   let pendingEdit = new URLSearchParams(location.search).get("edit");
+  window.addEventListener("studio-team-projects", e => { teamProjects = e.detail || []; render(); });
+  $("stCopyUserId").addEventListener("click", async () => {
+    const id = window.StudioAuth?.user()?.id; if (!id) return;
+    await navigator.clipboard.writeText(id); $("stAccountMenu").hidden = true;
+  });
   window.addEventListener("studio-games-changed", e => {
     render();
     let status = $("stCloudStatus");

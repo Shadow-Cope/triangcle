@@ -1052,7 +1052,7 @@ function buildRuntimeGui(g) {
     document.body.appendChild(guiLayerEl);
   }
   guiLayerEl.innerHTML = "";
-  const list = Array.isArray(map.gui) ? map.gui : [];
+  const list = InstanceTree.guiRoots(map);
   if (!list.length) return;
   const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
   for (const root of list) {
@@ -1074,21 +1074,9 @@ function parseUdimText(text) {
 }
 
 function findRuntimeNode(map, name) {
-  const wanted = String(name || "").trim().toLowerCase();
-  if (!wanted) return null;
-  let hit = null;
-  (function walk(list) {
-    for (const node of list || []) {
-      if (hit) return;
-      const cls = node.class;
-      if (cls !== "Folder" && cls !== "Script" && cls !== "LocalScript" && String(node.name || "").toLowerCase() === wanted) { hit = node; return; }
-      if (node.children) walk(node.children);
-    }
-  })(map.gui);
-  return hit;
+  const wanted=String(name||"").trim().toLowerCase();return InstanceTree.nodes(map).find(node=>String(node.name||"").toLowerCase()===wanted)||null;
 }
 
-const MISSING_UI_WARNED = new Set();
 function setRuntimeProp(map, target, prop, raw) {
   const node = findRuntimeNode(map, target);
   if (!node || !node.props || !prop) {
@@ -2114,6 +2102,7 @@ const CODE_TOUCH_INSIDE = new Map();
 const CODE_CLICK_TARGETS = new Set();
 let LUAU_MODULE = null;
 function codePush(kind, name) {
+  if(window.__SERVER_RUNTIME__&&["key","prompt","gamepass","death","respawn"].includes(kind))TriancleTeamRuntime.event(kind,name);
   const ev = String(kind) + "|" + String(name == null ? "" : name);
   for (const q of CODE_QUEUES) { q.push(ev); if (q.length > 200) q.shift(); }
 }
@@ -2135,12 +2124,25 @@ function registerCodeClick(name) {
   bindCodeClicks();
 }
 function nextCodeEvent() { return ""; }
+function scriptingUserId() { return String(acct.user?.id || ""); }
+function scriptingUserIs(value) { const id=scriptingUserId(); return !!id && id.toLowerCase()===String(value||"").trim().toLowerCase(); }
 function codeAction(kind) {
   const a = arguments[1], b = arguments[2], c = arguments[3], d = arguments[4], e = arguments[5], f = arguments[6], g = arguments[7], h = arguments[8];
   const map = guiLayerMap || { vars: {} };
   const str = v => String(v == null ? "" : v);
   const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  if (["rigGet","rigSet","rigCreate","rigDestroy","rigPart"].includes(kind)) return a==="@world"?(kind==="rigCreate"?WorldObjectRuntime.createJoint(b,c,d,e):WorldObjectRuntime.action(kind,b,c,d)):CharacterRigs.action(kind,a,b,c,d,e);
   switch (kind) {
+    case "pointerRay": return GamePointer.ray();
+    case "findInstance": return a==="@world"?WorldObjectRuntime.find(String(b),String(c),!!d,!!e):CharacterRigs.find(String(a),String(b),String(c),!!d,!!e);
+    case "instanceCreate": return a==="@world"?WorldObjectRuntime.create(String(b),String(c)):CharacterRigs.create(String(a),String(b),String(c));
+    case "worldCreate": return WorldObjectRuntime.create(String(a),String(b));
+    case "playersJson": return JSON.stringify(CharacterRigs.players());
+    case "isServer": return false;
+    case "fireServer": {let data;try{data=JSON.parse(b)}catch(_){return false}TriancleTeamRuntime.remote(String(a),data);return true;}
+    case "userId": return scriptingUserId();
+    case "userName": return String(acct.username || myName || "");
+    case "isUser": return scriptingUserIs(a);
     case "promptGamepass": Gamepasses.prompt(str(a)); return "";
     case "ownsGamepass": return Gamepasses.owns(str(a));
     case "print": console.log("[Luau]", ...[...arguments].slice(1)); return "";
@@ -2216,7 +2218,7 @@ function codeAction(kind) {
     case "gravity": setGameGravity(a); return "";
     case "launch": player.vel.set(num(a), num(b), num(c)); return "";
     case "freeze": { const old = CFG.WALK_SPEED; CFG.WALK_SPEED = 0; setTimeout(() => { CFG.WALK_SPEED = old; }, Math.max(.1, num(a)) * 1000); return ""; }
-    case "invisible": me.avatar.group.visible = !b; return "";
+    case "invisible": me.avatar.group.visible = !/^(true|1|yes|on)$/i.test(String(a)); return "";
     case "fov": camera.fov = Math.max(20, Math.min(140, num(a))); camera.updateProjectionMatrix(); return "";
     case "text": setRuntimeProp(map, str(a), "Text", str(b)); return "";
     case "textVar": setRuntimeProp(map, str(a), "Text", scriptVar(map, str(b))); return "";
@@ -2261,13 +2263,13 @@ task = task or {}
 function task.spawn(fn, ...)
   local co = coroutine.create(fn)
   local args = table.pack(...)
-  threads[co] = { co = co, wait = 0, args = args }
+  threads[co] = { co = co, wait = 0, args = args, payload = __eventPayload }
   return co
 end
 function task.delay(sec, fn, ...)
   local co = coroutine.create(fn)
   local args = table.pack(...)
-  threads[co] = { co = co, wait = tonumber(sec) or 0, args = args }
+  threads[co] = { co = co, wait = tonumber(sec) or 0, args = args, payload = __eventPayload }
   return co
 end
 function task.wait(sec) coroutine.yield(tonumber(sec) or 0) end
@@ -2278,6 +2280,7 @@ function __tick(dt)
   for co, t in pairs(threads) do
     t.wait = t.wait - (tonumber(dt) or 0)
     if t.wait <= 0 then
+      __eventPayload = t.payload
       local a = t.args
       local ok, res = coroutine.resume(co, table.unpack(a, 1, a.n))
       t.args = table.pack()
@@ -2304,6 +2307,10 @@ local function __vec3(s)
   return out
 end
 game = {}
+game.userId = function() return __action("userId") end
+game.userName = function() return __action("userName") end
+game.isUser = function(id) return __action("isUser", tostring(id)) end
+game.partProp = function(p, prop, value) return __action("partProp", p, prop, value) end
 game.promptGamepass = function(id) return __action("promptGamepass", tostring(id)) end
 game.ownsGamepass = function(id) return __action("ownsGamepass", tostring(id)) end
 function game.onGamepassPurchased(id, fn) add("gamepass", tostring(id), fn) end
@@ -2391,6 +2398,14 @@ task.spawn(function()
   while true do
     local ev = __nextCodeEvent()
     while ev ~= nil and ev ~= "" do
+      if string.sub(ev,1,1)=="{" then
+        local message=game.jsonDecode(ev)
+        __eventPayload=message.data
+        for _,h in ipairs(handlers[message.kind] or {}) do
+          if h.name==message.name or h.name=="*" then task.spawn(h.fn,message.data) end
+        end
+      else
+      __eventPayload=nil
       local i = string.find(ev, "|", 1, true)
       if i then
         local kind = string.sub(ev, 1, i - 1)
@@ -2401,11 +2416,21 @@ task.spawn(function()
           end
         end
       end
+      end
       ev = __nextCodeEvent()
     end
     task.wait(0.05)
   end
 end)
+function game.onPointerDown(fn) add("pointerDown","*",function(data)
+  local part=data.id and data.id~="" and game.getObject(data.id) or nil
+  local p=data.point
+  fn(part,p and Vector3.new(p[1],p[2],p[3]) or nil)
+end) end
+function game.isServer() return false end
+function game.fireServer(name,data) return __action("fireServer",name,game.jsonEncode(data)) end
+function game.onClientEvent(name,fn) add("remoteClient",name,fn) end
+function game.onCharacterAdded(fn) add("characterAdded","*",function() fn(game.character(),game.userId()) end);if game.character() then task.spawn(fn,game.character(),game.userId()) end end
 `;
 async function startCodeScript(script, map) {
   try {
@@ -2420,7 +2445,7 @@ async function startCodeScript(script, map) {
       __scriptName: script.name || "Script",
       __scriptClass: script.class || "Script",
     });
-    const boot = state.loadstring(LUAU_BOOTSTRAP, "=bootstrap", true);
+    const boot = state.loadstring(LUAU_BOOTSTRAP + "\n" + await CharacterRigs.source(), "=bootstrap", true);
     await boot();
     const code = String(script.code || "");
     const wrapped = "task.spawn(function()\n" + code + "\nend)";
@@ -2447,7 +2472,21 @@ async function runScriptStack(blocks, map, ctl) {
   for (const block of blocks || []) {
     if (ctl && ctl.stop) return;
     if (!block || !block.type) continue;
-    if (block.type === "promptGamepass") {
+    if(block.type==="ifServer"){await runScriptStack(block.elseBody,map,ctl);}
+    else if(block.type==="fireServer"){TriancleTeamRuntime.remote(String(block.args.event),block.args.value);}
+    else if(block.type==="jointTransform"){
+      CharacterRigs.jointTransform(block.args);
+    }else if(block.type==="jointEnabled"){CharacterRigs.action("rigSet","",block.args.joint,"Enabled",JSON.stringify(block.args.on==="true"));}
+    else if(block.type==="characterPartColor"){CharacterRigs.action("rigSet","",block.args.bodyPart,"Color",JSON.stringify(block.args.color));}
+    else if(block.type==="createCharacterJoint"){CharacterRigs.action("rigCreate","",block.args.jointClass,block.args.joint,block.args.bodyPart0,block.args.bodyPart1);}
+    else if(block.type==="setRemoteField"){setScriptVar(map,block.args.var,typeof ctl?.payload==="object"?ctl.payload?.[block.args.field]:ctl?.payload);}
+    else if (["ifUserId", "ifNotUserId", "ifUserInList"].includes(block.type)) {
+      const on = block.type === "ifUserInList" ? String(block.args.userIds || "").split(/[\s,;]+/).some(scriptingUserIs)
+        : block.type === "ifNotUserId" ? !!scriptingUserId() && !scriptingUserIs(block.args.userId) : scriptingUserIs(block.args.userId);
+      await runScriptStack(on ? block.body : block.elseBody, map, ctl);
+    } else if (block.type === "setVarUserId" || block.type === "setVarUserName") {
+      setScriptVar(map, block.args.var, block.type === "setVarUserId" ? scriptingUserId() : String(acct.username || myName || ""));
+    } else if (block.type === "promptGamepass") {
       await Gamepasses.prompt(block.args.passId);
     } else if (block.type === "ifOwnsGamepass") {
       const owned = await Gamepasses.check(block.args.passId);
@@ -2971,22 +3010,10 @@ function runScripts(map) {
     for (const handler of map.__gamepassHandlers) if (handler.id.toLowerCase() === event.detail.id) handler.fire();
   };
   window.addEventListener("triancle-gamepass-purchased", map.__gamepassListener);
-  const scripts = [];
-  (function walk(list) {
-    for (const node of list || []) {
-      if ((node.class === "Script" || node.class === "LocalScript") && !node.plugin) scripts.push(node);
-      if (node.children) walk(node.children);
-    }
-  })(map.gui);
-  (function walk(list) {
-    for (const node of list || []) if ((node.class === "Script" || node.class === "LocalScript") && !node.plugin) scripts.push(node);
-  })(map.workspaceScripts);
-  (function walk(list) {
-    for (const node of list || []) if ((node.class === "Script" || node.class === "LocalScript") && !node.plugin) scripts.push(node);
-  })(map.replicatedStorage);
-
-  const ordered = scripts.filter(s => s.class === "Script").concat(scripts.filter(s => s.class === "LocalScript"));
+  const allScripts = InstanceTree.nodes(map).filter(node => (node.class === "Script" || node.class === "LocalScript") && !node.plugin);
+  const ordered = allScripts.filter(s => s.class === "Script").concat(allScripts.filter(s => s.class === "LocalScript"));
   for (const script of ordered) {
+    if (script.class === "Script") continue;
     if (script.mode === "code") { startCodeScript(script, map); continue; }
     const blocks = script.blocks || [];
     if (!blocks.length) continue;
@@ -2994,6 +3021,12 @@ function runScripts(map) {
     const body = blocks.slice(1);
     const fail = err => console.warn("[Triancle script] " + (script.name || "Script") + " failed:", err);
     const fire = () => runScriptStack(body, map, { stop: false }).catch(fail);
+    if(hat==="onClientEvent"){
+      window.addEventListener("triancle-client-event",e=>{if(e.detail.name===blocks[0].args.event)runScriptStack(body,map,{stop:false,payload:e.detail.data}).catch(fail)});continue;
+    }
+    if(hat==="onCharacterAdded"){
+      window.addEventListener("triancle-character-added",fire);if(CharacterRigs.snapshot(scriptingUserId()))fire();continue;
+    }
     if (hat === "onClick") {
       map.__clicks.push({ target: blocks[0].args && blocks[0].args.target, fire });
       continue;
@@ -3584,6 +3617,7 @@ function remoteJoin(p) {
   const id = String(p.id);
   if (players.has(id)) return;
   const npl = addPlayer(id, cleanName(p.name) || "Player", false);
+  npl.userId=String(p.userId||"");
   applyRemoteColors(npl, p.colors); applyRemoteItems(npl, p.items);
   if (p.s) remoteState(id, p.s);
   setTimeout(sendAllMyParts, 400);   // newcomer gets everything we've built
@@ -3591,6 +3625,7 @@ function remoteJoin(p) {
 function remoteState(id, m) {
   const pl = players.get(id);
   if (!pl || pl.local) return;
+  pl.hidden=!!m.hidden;
   const num = v => typeof v === "number" && isFinite(v);
   if (!num(m.x) || !num(m.y) || !num(m.z)) return;
   const first = !pl.target;
@@ -3617,7 +3652,7 @@ function updateRemotes(dt) {
     if (pl.local) continue;
     const av = pl.avatar, t = pl.target;
     if (!t || !pl.alive) { av.group.visible = false; continue; }
-    av.group.visible = !isBlocked(pl.name);
+    av.group.visible = !pl.hidden && !isBlocked(pl.name);
     setFF(av, !!t.ff);
     const g = av.group.position;
     if (window.TriancleRust && window.TriancleRust.animateRemote) {
@@ -3931,8 +3966,8 @@ function exitClimb(c, ex, bk) {     // leave a climb at the top; if you then sto
 function physicsStep(dt) {
   if (debris.length) stepDebris(dt);
   if (userParts.length) stepUserParts(dt);
-  if (PART_TWEENS.size) updateTweens(dt);
-  if (PART_DYNAMICS.size) updatePartDynamics(dt);
+  if (!window.__SERVER_RUNTIME__ && PART_TWEENS.size) updateTweens(dt);
+  if (!window.__SERVER_RUNTIME__ && PART_DYNAMICS.size) updatePartDynamics(dt);
   if (GUI_TWEENS.size) updateGuiTweens(dt);
   if (VAR_WATCHERS.length) checkVariableWatchers();
   if (!player.alive) {
@@ -4685,6 +4720,8 @@ function frame(now) {
   setFF(localAvatar, player.alive && player.ff > 0 && (player.ff > 0.6 || Math.floor(player.ff * 12) % 2 === 0));
 
   updateRemotes(dt);
+  CharacterRigs.render();
+  WorldObjectRuntime.render();
   if (selPart) selBox.setFromObject(selPart.mesh);
   updateGizmo();
   camera.updateMatrixWorld();
@@ -4696,7 +4733,8 @@ function frame(now) {
     const r2 = v => typeof v === "number" && window.TriancleRust && window.TriancleRust.networkRound ? window.TriancleRust.networkRound(v) : Math.round(v * 100) / 100;
     const msg = { t: "s", x: r2(charGroup.position.x), y: r2(charGroup.position.y - bodyY), z: r2(charGroup.position.z),
       f: r2(facing), a: [r2(ang.LeftArm), r2(ang.RightArm), r2(ang.LeftLeg), r2(ang.RightLeg)], al: player.alive ? 1 : 0, ff: player.ff > 0 ? 1 : 0, l: r2(lean), r: r2(roll), b: r2(bodyY) };
-    const sig = JSON.stringify([msg.x, msg.y, msg.z, msg.f, msg.a, msg.al, msg.ff, msg.l, msg.r]);
+    if(window.__SERVER_RUNTIME__){msg.mx=player.moveX;msg.mz=player.moveZ;msg.jump=!!keys.Space;}
+    const sig = JSON.stringify([msg.x, msg.y, msg.z, msg.f, msg.a, msg.al, msg.ff, msg.l, msg.r,msg.mx,msg.mz,msg.jump]);
     NET.idle += NET.interval;
     if (sig !== NET.lastSig || NET.idle >= 1) {      // idle players only send a 1 s heartbeat
       NET.lastSig = sig; NET.idle = 0;
@@ -5160,12 +5198,13 @@ function startGame(web) {
   if (typeof rememberGame === "function" && curGame) rememberGame(curGame.id);
   const veil = $("veil"); veil.classList.add("on");                  // quick fade to black, swap to the game, fade back in
   setTimeout(async () => {
-    if (curGame.custom && !curGame.map) { try { await loadCustomMap(curGame); } catch (_) { veil.classList.remove("on"); starting = false; uiAlert("Couldn't load that map."); return; } }
+    if (curGame.custom) { try { await loadCustomMap(curGame); } catch (_) { veil.classList.remove("on"); starting = false; uiAlert("Couldn't load that map."); return; } }
+    if(curGame.custom)window.__SERVER_RUNTIME__=true;
     buildWorld(curGame); CFG.ROOM = curGame.room; applyBuildAccess();                // the map you picked, and its own multiplayer room
     inGame = true; document.body.classList.remove("home");
     if (document.activeElement) document.activeElement.blur();
     last = performance.now();
-    if (!netStarted) { netStarted = true; netConnect(); }          // you only show up for other players once you press Play
+    if (!netStarted) { netStarted = true; if(curGame.custom)TriancleTeamRuntime.start({gameId:curGame.id});else netConnect(); }          // you only show up for other players once you press Play
     veil.classList.remove("on");
   }, 220);
 }

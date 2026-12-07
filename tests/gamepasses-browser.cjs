@@ -146,7 +146,9 @@ const screenshots = process.env.TRIANCLE_TEST_SCREENSHOTS;
     // Run the actual visual stack and purchase event hat.
     await start(true);
     await page.evaluate(id=>{
-      window.passMap={vars:{},workspaceScripts:[{class:"Script",blocks:[{type:"onGamepassPurchased",args:{passId:id}},{type:"setVar",args:{var:"perk",value:"yes"}}]}]};
+      // Browser callbacks belong to LocalScripts. Native Script purchase
+      // verification is exercised by the server runtime integration test.
+      window.passMap={vars:{},workspaceScripts:[{class:"Script",blocks:[{type:"onGamepassPurchased",args:{passId:id}},{type:"setVar",args:{var:"browserServer",value:"bad"}}]},{class:"LocalScript",blocks:[{type:"onGamepassPurchased",args:{passId:id}},{type:"setVar",args:{var:"perk",value:"yes"}}]}]};
       runScripts(window.passMap);
       window.passStack=runScriptStack([{type:"promptGamepass",args:{passId:id}},{type:"ifOwnsGamepass",args:{passId:id},body:[{type:"setVar",args:{var:"owned",value:"yes"}}],elseBody:[]}],window.passMap,{stop:false});
     },passId);
@@ -154,6 +156,7 @@ const screenshots = process.env.TRIANCLE_TEST_SCREENSHOTS;
     await page.evaluate(()=>window.passStack);
     assert.equal(await page.evaluate(()=>scriptVar(window.passMap,"owned")),"yes");
     assert.equal(await page.evaluate(()=>scriptVar(window.passMap,"perk")),"yes");
+    assert.equal(await page.evaluate(()=>scriptVar(window.passMap,"browserServer")),"");
     // Execute real Luau event callbacks through the production bootstrap.
     await start(true);
     await page.evaluate(async id=>{

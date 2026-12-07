@@ -111,7 +111,15 @@ const StudioEditor = (function () {
       bar.textContent = "Saved to this device"; bar.className = "ok";
     }
   }
+  let jointAssembly = new JointObjects.Assembly();
+  function syncJointPreview() {
+    if (!game?.map || playing) return;
+    const changed = jointAssembly.solve(game.map);
+    for (const id of changed) {const part=parts.find(p=>p.row[16]===id);if(!part)continue;part.pos.fromArray(part.row.slice(3,6));part.quat.copy(quatFromRow(part.row[6]));refreshTransform(part);}
+    const active=$("stProps").querySelector("[data-joint-active]");if(active&&selGui)active.textContent=String(jointAssembly.active.has(selGui.id));
+  }
   function markDirty() {
+    syncJointPreview();
     dirty = true;
     const team = window.StudioTeam;
     if (team && team.isActive && team.isActive()) paintStatus("team"); else paintStatus("dirty");
@@ -256,6 +264,7 @@ const StudioEditor = (function () {
      parts
      ===================================================================== */
   function makePartFromRow(row, index) {
+    if (typeof row[16] !== "string") row[16] = crypto.randomUUID();
     const size = new THREE.Vector3(+row[0] || 1, +row[1] || 1, +row[2] || 1);
     const pos = new THREE.Vector3(+row[3] || 0, +row[4] || 0, +row[5] || 0);
     const quat = quatFromRow(row[6]);
@@ -375,6 +384,7 @@ const StudioEditor = (function () {
   }
 
   function clearSelection() {
+    objectSelection.clear();selectionAnchor=null;
     dropSelBox();
     selected = null;
     selectedParts = [];
@@ -393,6 +403,8 @@ const StudioEditor = (function () {
   }
 
   function buildWorld(map) {
+    objectSelection.clear();selectionAnchor=null;
+    jointAssembly = new JointObjects.Assembly();
     ensureGui();
     ensureContainers();
     clearStudioLights();
@@ -414,6 +426,7 @@ const StudioEditor = (function () {
       parts.push(makePartFromRow(row, parts.length));
     }
     refreshStudioLights();
+    syncJointPreview();
     renderTree();
     renderProps();
     updateGizmo();
@@ -423,6 +436,7 @@ const StudioEditor = (function () {
     opts = opts || {};
     const part = key ? parts.find(p => p.key === key) : null;
     if (!part) { clearSelection(); return; }
+    if(!selectionApplying)return clickObject(part.row[16],opts);
     let list;
     if (opts.range && lastPartKey) {
       const i0 = parts.findIndex(p => p.key === lastPartKey);
@@ -480,71 +494,22 @@ const StudioEditor = (function () {
     markDirty();
   }
 
-  function removePart(part) {
-    const i = parts.indexOf(part);
-    if (i < 0) return;
-    const rowIndex = game.map.parts.indexOf(part.row);
-    if (rowIndex >= 0) game.map.parts.splice(rowIndex, 1);
-    if (Array.isArray(game.map.workspaceScripts)) {
-      game.map.workspaceScripts = game.map.workspaceScripts.filter(s => s.parentPart !== part.name);
-    }
-    if (Array.isArray(game.map.prompts)) {
-      game.map.prompts = game.map.prompts.filter(pr => pr.part !== part.name);
-    }
-    if (Array.isArray(game.map.lights)) {
-      game.map.lights = game.map.lights.filter(l => l.part !== part.name);
-    }
-    world.remove(part.mesh);
-    disposePart(part);
-    parts.splice(i, 1);
-    if (part.name === "SpawnLocation" && game.map) game.map.spawn = [0, 3, 0];
-    refreshStudioLights();
+  function removeInstances(ids) {
+    if (!ids.length) return;
+    structuralCommit();
+    const removed=InstanceTree.remove(game.map,ids);
+    if (scriptEdit && removed.has(scriptEdit.id)) closeScriptEditor();
+    buildWorld(game.map);renderTree();renderGui();renderProps();markDirty();structuralCommit();
   }
-
-  function removeContainer(c) {
-    if (!c) return;
-    for (const kid of ensureContainers().filter(x => x.parent === c.id)) removeContainer(kid);
-    for (const p of parts.filter(p => p.parentId === c.id)) removePart(p);
-    const list = ensureContainers();
-    const i = list.indexOf(c);
-    if (i >= 0) list.splice(i, 1);
+  function removePart(part) { if(part)removeInstances([part.row[16]]); }
+  function removeContainer(c) { if(c)removeInstances([c.id]); }
+  let objectSelection = new Set(), selectionAnchor = null, selectionApplying = false;
+  function selectedInstanceIds() {
+    if(objectSelection.size){const g=InstanceTree.read(game.map),ids=[...objectSelection].filter(id=>g.entries.has(id));return ids.filter(id=>!ids.some(other=>other!==id&&g.descendants(other).some(e=>e.id===id)));}
+    if(selGui)return [selGui.id];if(selContainer)return [selContainer.id];if(selLight)return [selLight.id];if(selPrompt)return [selPrompt.id];
+    return selectedParts.length?selectedParts.map(p=>p.row[16]):selected?[selected.row[16]]:[];
   }
-
-  function deleteSelected() {
-    if (selGui) { removeGui(selGui); return; }
-    if (selPrompt) {
-      const list = ensurePrompts();
-      const i = list.indexOf(selPrompt);
-      if (i >= 0) list.splice(i, 1);
-      clearSelection();
-      renderTree();
-      markDirty();
-      return;
-    }
-    if (selLight) {
-      const list = ensureLights();
-      const i = list.indexOf(selLight);
-      if (i >= 0) list.splice(i, 1);
-      selLight = null;
-      refreshStudioLights();
-      clearSelection();
-      renderTree();
-      markDirty();
-      return;
-    }
-    if (selContainer) {
-      removeContainer(selContainer);
-      clearSelection();
-      renderTree();
-      markDirty();
-      return;
-    }
-    if (!selectedParts.length) return;
-    for (const part of selectedParts.slice()) removePart(part);
-    clearSelection();
-    renderTree();
-    markDirty();
-  }
+  function deleteSelected() { removeInstances(selectedInstanceIds());clearSelection(); }
 
   /* =====================================================================
      undo / redo / cut / copy / paste
@@ -564,6 +529,7 @@ const StudioEditor = (function () {
       prompts: game.map.prompts || [],
       lights: game.map.lights || [],
       vars: game.map.vars || {},
+      hierarchy: game.map.hierarchy || {},
     });
   }
 
@@ -593,12 +559,16 @@ const StudioEditor = (function () {
     syncEditMenu();
   }
 
+  function structuralCommit() { commitHistory(); window.StudioTeam?.finishEdit?.(); }
+
   function applySnapshot(json) {
     let data = null;
     try { data = JSON.parse(json); } catch (_) { return; }
     if (!data || !Array.isArray(data.parts)) return;
+    const openScript = scriptEditorState();
     applying = true;
     try {
+      game.map.hierarchy = data.hierarchy || {};
       game.map.parts = data.parts;
       game.map.gui = Array.isArray(data.gui) ? data.gui : [];
       game.map.replicatedStorage = Array.isArray(data.replicatedStorage) ? data.replicatedStorage : [];
@@ -612,6 +582,7 @@ const StudioEditor = (function () {
       buildWorld(game.map);
       renderTree();
       renderGui();
+      restoreScriptEditor(openScript);
     } finally { applying = false; }
     dirty = true;
     const team = window.StudioTeam;
@@ -623,6 +594,7 @@ const StudioEditor = (function () {
 
   function undo() {
     if (!game || playing) return;
+    if (window.StudioTeam?.isActive()) { StudioTeam.undo(); syncEditMenu(); return; }
     commitHistory();
     if (!undoStack.length) return;
     const cur = snapshot();
@@ -634,6 +606,7 @@ const StudioEditor = (function () {
 
   function redo() {
     if (!game || playing) return;
+    if (window.StudioTeam?.isActive()) { StudioTeam.redo(); syncEditMenu(); return; }
     commitHistory();
     if (!redoStack.length) return;
     const cur = snapshot();
@@ -644,148 +617,24 @@ const StudioEditor = (function () {
   }
 
   function copySelected() {
-    if (selGui) {
-      clip = { kind: "gui", node: JSON.parse(JSON.stringify(selGui)), listKey: listKeyOf(selGui) };
-      syncEditMenu();
-      return true;
-    }
-    if (!selectedParts.length && !selected) return false;
-    const list = selectedParts.length ? selectedParts : [selected];
-    clip = { kind: "part", rows: list.map(p => JSON.parse(JSON.stringify(p.row))) };
-    syncEditMenu();
-    return true;
+    const ids=selectedInstanceIds();if(!ids.length)return false;
+    clip={kind:"instances",forest:InstanceTree.captureMany(game.map,ids)};syncEditMenu();return true;
   }
-
-  function cutSelected() {
-    if (!copySelected()) return;
-    deleteSelected();
-  }
-
+  function cutSelected() { if(copySelected())deleteSelected(); }
   function pasteClip(targetNode) {
-    if (!clip || !game || playing) return;
-    if (clip.kind === "gui") { pasteGuiClip(targetNode); return; }
-    const rows = clip.rows || (clip.row ? [clip.row] : []);
-    const made = rows.map(r => duplicatePartRow(r));
-    if (!made.length) return;
-    if (made.length === 1) selectPart(made[0].key);
-    else { setPartSelection(made, made[0]); lastPartKey = made[0].key; renderProps(); }
-    renderTree();
-    markDirty();
+    if(!clip||!game||playing)return;
+    if(clip.kind!=="instances")return;
+    structuralCommit();
+    const g=InstanceTree.read(game.map),selected=targetNode?.id||selectedInstanceIds()[0]||selService;
+    const parent=selected&&(g.entries.has(selected)||InstanceTree.roots.includes(selected))?selected:undefined;
+    const copies=InstanceTree.pasteMany(game.map,clip.forest,parent);if(parent)expanded[parent]=true;
+    buildWorld(game.map);setObjectSelection(copies,copies.at(-1));markDirty();structuralCommit();
   }
-
-  function duplicatePartRow(row) {
-    const copy = JSON.parse(JSON.stringify(row));
-    copy[3] = round((+copy[3] || 0) + 3, 1000);                              // drop the copy beside the original
-    const base = typeof copy[13] === "string" && copy[13].trim() ? copy[13].replace(/ \d+$/, "") : "Part";
-    const oldName = copy[13];
-    let name = base, n = 1;
-    while (parts.some(p => p.name === name)) { n++; name = base + " " + n; }
-    copy[13] = name;
-    game.map.parts.push(copy);
-    const part = makePartFromRow(copy, parts.length);
-    parts.push(part);
-    for (const light of ensureLights().filter(l => l.part === oldName)) {
-      const clone = JSON.parse(JSON.stringify(light));
-      clone.id = "lt" + (++lightSeq) + Math.random().toString(36).slice(2, 5);
-      clone.part = name;
-      ensureLights().push(clone);
-    }
-    refreshStudioLights();
-    return part;
-  }
-
-  function pastePartRow(row) {
-    const part = duplicatePartRow(row);
-    renderTree();
-    selectPart(part.key);
-    markDirty();
-  }
-
-  function uniqueGuiName(cls, siblings) {
-    let n = 0, name = cls;
-    const taken = new Set((siblings || []).map(x => x.name));
-    while (taken.has(name)) { n++; name = cls + n; }
-    return name;
-  }
-
-  function cloneGuiNode(node, siblings) {
-    const copy = JSON.parse(JSON.stringify(node));
-    (function fresh(n) {
-      n.id = "ui" + (++guiSeq) + Math.random().toString(36).slice(2, 6);
-      delete n.plugin;
-      for (const kid of n.children || []) fresh(kid);
-    })(copy);
-    copy.name = uniqueGuiName(node.class, siblings);
-    return copy;
-  }
-
-  function acceptsGui(container, cls) {
-    if (!container) return cls === "ScreenGui";
-    if (cls === "ScreenGui") return false;
-    return container.class === "ScreenGui" || container.class === "Frame" || container.class === "ScrollingFrame" || container.class === "Folder";
-  }
-
-  function guiListOf(node) {
-    const hit = findNode(node.id);
-    if (!hit) return GUI_ROOTS();
-    return hit.list || (hit.parent ? hit.parent.children : GUI_ROOTS());
-  }
-
-  function pasteTargetNode() {
-    if (!selGui) return null;
-    if (isScript(selGui)) return null;
-    if (acceptsGui(selGui, "Frame")) return selGui;
-    const hit = findNode(selGui.id);
-    return hit && hit.parent ? hit.parent : null;
-  }
-
-  function pasteGuiClip(targetNode) {
-    const copy = JSON.parse(JSON.stringify(clip.node));
-    let list = null, parent = null;
-    if (isScript(copy)) {
-      const key = targetNode && isScript(targetNode) ? listKeyOf(targetNode) : (clip.listKey || "gui");
-      list = listByKey(key);
-    } else if (copy.class === "ScreenGui") list = GUI_ROOTS();
-    else if (targetNode && acceptsGui(targetNode, copy.class)) { list = targetNode.children; parent = targetNode; }
-    else if (targetNode) {
-      const hit = findNode(targetNode.id);
-      if (hit && hit.parent && acceptsGui(hit.parent, copy.class)) { list = hit.parent.children; parent = hit.parent; }
-    }
-    if (!list) {                                                             // pasted into StarterGUI: needs a ScreenGui
-      const screen = GUI_ROOTS().find(n => n.class === "ScreenGui") || insertGui(null, "ScreenGui");
-      list = screen.children;
-      parent = screen;
-    }
-    (function fresh(n) {
-      n.id = "ui" + (++guiSeq) + Math.random().toString(36).slice(2, 6);
-      delete n.plugin;
-      for (const kid of n.children || []) fresh(kid);
-    })(copy);
-    copy.name = uniqueGuiName(copy.class, list);
-    list.push(copy);
-    if (parent) expanded[parent.id] = true;
-    renderTree(); selectGui(copy.id); markDirty();
-  }
-
   function duplicateSelected() {
-    if (!game || playing) return;
-    if (selGui) {
-      const list = guiListOf(selGui);
-      const copy = cloneGuiNode(selGui, list);
-      list.push(copy);
-      const hit = findNode(selGui.id);
-      if (hit && hit.parent) expanded[hit.parent.id] = true;
-      renderTree(); selectGui(copy.id); markDirty();
-      return;
-    }
-    if (selectedParts.length) {
-      const made = selectedParts.slice().map(p => duplicatePartRow(p.row));
-      setPartSelection(made, made[0] || null);
-      lastPartKey = made.length ? made[0].key : null;
-      renderTree(); renderProps(); markDirty();
-      return;
-    }
-    if (selected) pastePartRow(selected.row);
+    if(!game||playing)return;
+    structuralCommit();const forest=InstanceTree.captureMany(game.map,selectedInstanceIds());if(!forest.entries.length)return;
+    const copies=InstanceTree.pasteMany(game.map,forest);
+    buildWorld(game.map);setObjectSelection(copies,copies.at(-1));markDirty();structuralCommit();
   }
 
   function renameGui(node) {
@@ -876,13 +725,7 @@ const StudioEditor = (function () {
     ctxTarget = null;
   }
 
-  function canInsertInto(target) {
-    if (target.kind === "container") return true;
-    if (target.kind === "prompt") return false;
-    if (target.kind === "part") return true;
-    if (target.kind === "service") return target.key === "workspace" || target.key === "starterGui" || target.key === "replicatedStorage";
-    return !!target.node && !isScript(target.node) && !isUIModifier(target.node);
-  }
+  function canInsertInto(target) { return !!target && target.kind !== "block"; }
 
   function openContextMenu(x, y, target) {
     const menu = $("stContextMenu");
@@ -914,10 +757,10 @@ const StudioEditor = (function () {
     let html = "";
     if (canInsertInto(target)) html += item("Insert Object", "insert", true, "");
     if (html) html += '<div class="stCtxSep"></div>';
-    html += item("Copy", "copy", editable && !isContainer, "Ctrl+C");
-    html += item("Cut", "cut", editable && !isContainer, "Ctrl+X");
-    html += item("Paste Into", "paste", !!clip && !isContainer, "Ctrl+V");
-    html += item("Duplicate", "duplicate", editable && !isContainer, "Ctrl+D");
+    html += item("Copy", "copy", editable, "Ctrl+C");
+    html += item("Cut", "cut", editable, "Ctrl+X");
+    html += item("Paste Into", "paste", !!clip, "Ctrl+V");
+    html += item("Duplicate", "duplicate", editable, "Ctrl+D");
     if (target.kind === "gui" || isContainer || target.kind === "prompt") html += item("Rename", "rename", true, "F2");
     if (target.kind === "gui" && isScript(target.node)) {
       html += '<div class="stCtxSep"></div>';
@@ -945,26 +788,10 @@ const StudioEditor = (function () {
       else if (cmd === "blk-del") deleteSelectedBlock();
       return;
     }
-    if (cmd === "insert") {
-      if (target.kind === "part") {
-        openInsertMenu(target.el || $("stTree"), { kind: "part", part: target.part });
-        return;
-      }
-      if (target.kind === "container") {
-        openInsertMenu(target.el || $("stTree"), { kind: "container", node: target.node });
-        return;
-      }
-      const kind = target.kind === "service"
-        ? (target.key === "workspace" ? "workspace" : target.key === "replicatedStorage" ? "replicatedStorage" : "starterGui")
-        : "gui";
-      const menuTarget = target.kind === "service" ? { kind } : { kind: "gui", node: target.node };
-      const anchor = target.el || $("stTree");
-      openInsertMenu(anchor, menuTarget);
-      return;
-    }
+    if (cmd === "insert") { openInsertMenu(target.el || $("stTree"), {kind:"instance",id:targetParentId(target)});return; }
     if (cmd === "copy") { copySelected(); return; }
     if (cmd === "cut") { cutSelected(); return; }
-    if (cmd === "paste") { pasteClip(target.kind === "gui" ? target.node : null); return; }
+    if (cmd === "paste") { pasteClip({id:targetParentId(target)}); return; }
     if (cmd === "duplicate") { duplicateSelected(); return; }
     if (cmd === "rename") {
       if (target.kind === "container") renameContainer(target.node);
@@ -988,9 +815,9 @@ const StudioEditor = (function () {
     const btn = act => document.querySelector('#stDropEdit [data-act="' + act + '"]');
     const canEdit = !!game && !playing;
     const set = (act, on) => { const b = btn(act); if (b) b.disabled = !on; };
-    set("undo", canEdit && undoStack.length > 0);
-    set("redo", canEdit && redoStack.length > 0);
-    const canCopy = !!selected || (!!selContainer && selectedParts.length > 0);
+    set("undo", canEdit && (window.StudioTeam?.isActive() ? StudioTeam.canUndo() : undoStack.length > 0));
+    set("redo", canEdit && (window.StudioTeam?.isActive() ? StudioTeam.canRedo() : redoStack.length > 0));
+    const canCopy = selectedInstanceIds().length > 0;
     set("cut", canEdit && canCopy);
     set("copy", canEdit && canCopy);
     set("paste", canEdit && !!clip);
@@ -1039,6 +866,7 @@ const StudioEditor = (function () {
     LocalScript: '<svg class="rsTreeIco" viewBox="0 0 24 24"><path d="M6 4h9l4 4v12H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 11l-2 2 2 2M13 15l2-2-2-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
 
+  for(const cls of JointObjects.classes)GUI_ICON[cls]='<svg class="rsTreeIco" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="14" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 9l8 6M10 7h6v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
   let selGui = null, selService = null, guiSeq = 0, guiDrag = null, insertTarget = null;
   let selContainer = null, containerSeq = 0, selPrompt = null, promptSeq = 0;
   let selLight = null, lightSeq = 0;
@@ -1074,6 +902,7 @@ const StudioEditor = (function () {
   const uiMod = (node, cls) => ((node && node.children) || []).find(child => child.class === cls);
 
   function guiDefaults(cls) {
+    if (JointObjects.classes.includes(cls)) return JointObjects.defaults(cls);
     if (SCRIPT_CLASSES.includes(cls)) return {};
     const base = {
       Position: [0, 0, 0, 0], Size: [0, 200, 0, 100], AnchorPoint: [0, 0], Rotation: 0,
@@ -1147,22 +976,11 @@ const StudioEditor = (function () {
     return node;
   }
 
-  function findNode(id) {
-    ensureGui();
-    const guiHit = guiFind(id, game.map.gui);
-    if (guiHit) return guiHit;
-    for (const list of [game.map.workspaceScripts, game.map.replicatedStorage]) {
-      const index = (list || []).findIndex(node => node.id === id);
-      if (index >= 0) return { node: list[index], parent: null, list, index };
-    }
-    return null;
-  }
+  function findNode(id) { return findAnyNode(id); }
 
   function listKeyOf(node) {
-    ensureGui();
-    if ((game.map.workspaceScripts || []).includes(node)) return "workspaceScripts";
-    if ((game.map.replicatedStorage || []).includes(node)) return "replicatedStorage";
-    return "gui";
+    const service = InstanceTree.read(game.map).service(node.id);
+    return service === "workspace" ? "workspaceScripts" : service === "replicatedStorage" ? "replicatedStorage" : "gui";
   }
 
   function listByKey(key) {
@@ -1181,58 +999,28 @@ const StudioEditor = (function () {
     return null;
   }
 
-  function guiListFor(parent) { return parent ? parent.children : (game && game.map.gui) || []; }
 
-  function insertGui(parent, cls) {
-    ensureGui();
-    const node = newGuiNode(cls, guiListFor(parent));
-    guiListFor(parent).push(node);
-    if (parent) expanded[parent.id] = true;
-    renderTree();
-    selectGui(node.id);
-    markDirty();
-    return node;
-  }
 
-  function removeGui(node) {
-    const hit = findNode(node.id);
-    if (!hit) return;
-    if (scriptEdit === node) closeScriptEditor();
-    const list = hit.list || (hit.parent ? hit.parent.children : GUI_ROOTS());
-    const i = list.indexOf(hit.node);
-    if (i >= 0) list.splice(i, 1);
-    if (selGui === node) { selGui = null; }
-    renderTree(); renderGui(); renderProps();
-    markDirty();
-  }
+  function removeGui(node) { if(node)removeInstances([node.id]); }
 
   function GUI_ROOTS() { ensureGui(); return game.map.gui; }
 
-  function guiChildren(node) {
-    if (isUIModifier(node)) return [];
-    return node.children || [];
-  }
+
 
   /* ---- explorer drag & drop (scripts and UI between services, folders and parts) ---- */
   let treeDrag = null;
 
   function findAnyNode(id) {
     ensureGui();
-    const guiHit = guiFind(id, game.map.gui);
-    if (guiHit) {
-      const list = guiHit.parent ? (guiHit.parent.children || []) : game.map.gui;
-      return { node: guiHit.node, parent: guiHit.parent, list, index: list.indexOf(guiHit.node) };
-    }
-    for (const key of ["workspaceScripts", "replicatedStorage"]) {
-      const list = game.map[key] || [];
-      const index = list.findIndex(node => node.id === id);
-      if (index >= 0) return { node: list[index], parent: null, list, index, key };
-    }
+    function walk(list,parent,key) { for (let index=0; index<(list||[]).length; index++) { const node=list[index]; if(node.id===id)return {node,parent,list,index,key}; const hit=walk(node.children,node,key); if(hit)return hit; } return null; }
+    for (const key of ["gui","workspaceScripts","replicatedStorage"]) { const hit=walk(game.map[key],null,key);if(hit)return hit; }
     return null;
   }
 
   function treeDropTarget(row) {
     if (!row) return null;
+    if (row.dataset.light) return {kind:"instance",id:row.dataset.light,el:row};
+    if (row.dataset.prompt) return {kind:"instance",id:row.dataset.prompt,el:row};
     if (row.dataset.part) {
       const part = parts.find(p => p.key === row.dataset.part);
       return part ? { kind: "part", part, el: row } : null;
@@ -1261,126 +1049,31 @@ const StudioEditor = (function () {
     return false;
   }
 
+  function targetParentId(target) {
+    if (!target) return selGui?.id || selContainer?.id || selected?.row[16] || selLight?.id || selPrompt?.id || selService || "workspace";
+    if (target.kind === "service") return target.key;
+    if (["workspace", "starterGui", "replicatedStorage"].includes(target.kind)) return target.kind;
+    if (target.kind === "part") return target.part.row[16];
+    return target.node?.id || target.id || "workspace";
+  }
+  function dragIds(drag) {
+    if(drag.kind==="instances")return drag.ids;
+    if (drag.kind === "gui" || drag.kind === "container" || drag.kind === "light" || drag.kind === "prompt") return [drag.id];
+    return (drag.kind === "parts" ? drag.ids : [drag.id]).map(key => parts.find(p => p.key === key)?.row[16]).filter(Boolean);
+  }
   function canDropDrag(drag, target) {
     if (!drag || !target) return false;
-    if (drag.kind === "gui") {
-      const hit = findAnyNode(drag.id);
-      return !!hit && canTreeDrop(hit.node, target);
-    }
-    if (drag.kind === "part") {
-      if (!parts.some(p => p.key === drag.id)) return false;
-      return target.kind === "container" || (target.kind === "service" && target.key === "workspace");
-    }
-    if (drag.kind === "parts") {
-      if (!Array.isArray(drag.ids) || !drag.ids.length) return false;
-      return target.kind === "container" || (target.kind === "service" && target.key === "workspace");
-    }
-    if (drag.kind === "container") {
-      const c = containerById(drag.id);
-      if (!c) return false;
-      if (target.kind === "service" && target.key === "workspace") return true;
-      if (target.kind !== "container") return false;
-      return target.node !== c && !containerDescendant(c, target.node);
-    }
-    return false;
+    const g = InstanceTree.read(game.map), parent = targetParentId(target), ids = dragIds(drag);
+    return ids.length > 0 && ids.every(id => g.entries.has(id) && id !== parent && !g.descendants(id).some(e => e.id === parent));
   }
-
+  function syncInstanceParents() { for (const p of parts) p.parentId = p.row[15] || ""; }
   function applyDropDrag(drag, target) {
-    if (drag.kind === "gui") {
-      const hit = findAnyNode(drag.id);
-      if (hit && canTreeDrop(hit.node, target)) moveTreeNode(hit, target);
-      return;
-    }
-    if (drag.kind === "part") {
-      const part = parts.find(p => p.key === drag.id);
-      if (!part) return;
-      const id = target.kind === "container" ? target.node.id : "";
-      part.parentId = id;
-      writeRow(part);
-      if (id) expanded[id] = true;
-      renderTree(); markDirty();
-      return;
-    }
-    if (drag.kind === "parts") {
-      const id = target.kind === "container" ? target.node.id : "";
-      const moved = [];
-      for (const key of drag.ids || []) {
-        const part = parts.find(p => p.key === key);
-        if (!part) continue;
-        part.parentId = id;
-        writeRow(part);
-        moved.push(part);
-      }
-      if (!moved.length) return;
-      if (id) expanded[id] = true;
-      renderTree(); markDirty();
-      return;
-    }
-    if (drag.kind === "container") {
-      const c = containerById(drag.id);
-      if (!c) return;
-      const parent = target.kind === "container" ? target.node.id : "";
-      c.parent = parent;
-      if (parent) expanded[parent] = true;
-      renderTree(); renderProps(); markDirty();
-    }
-  }
-
-  function canTreeDrop(node, target) {
-    if (!node || !target) return false;
-    const script = isScript(node);
-    if (target.kind === "part") return script;
-    if (target.kind === "service") {
-      if (target.key === "workspace" || target.key === "replicatedStorage") return script;
-      if (target.key === "starterGui") return true;
-      return false;
-    }
-    if (target.kind === "gui") {
-      const p = target.node;
-      if (!p || isScript(p)) return false;
-      if (p.class !== "ScreenGui" && p.class !== "Frame" && p.class !== "Folder") return false;
-      if (p === node) return false;
-      if (guiFind(node.id, [p])) return false;
-      return true;
-    }
-    return false;
-  }
-
-  function moveTreeNode(hit, target) {
-    const node = hit.node;
-    if (!node || hit.index < 0) return;
-    const script = isScript(node);
-    if (target.kind === "part") {
-      if (!script) return;
-      hit.list.splice(hit.index, 1);
-      if (!game.map.workspaceScripts.includes(node)) game.map.workspaceScripts.push(node);
-      node.parentPart = target.part.name;
-    } else if (target.kind === "service") {
-      if (target.key === "workspace" || target.key === "replicatedStorage") {
-        if (!script) return;
-        hit.list.splice(hit.index, 1);
-        const list = target.key === "workspace" ? game.map.workspaceScripts : game.map.replicatedStorage;
-        if (!list.includes(node)) list.push(node);
-        delete node.parentPart;
-      } else if (target.key === "starterGui") {
-        hit.list.splice(hit.index, 1);
-        delete node.parentPart;
-        game.map.gui.push(node);
-      } else return;
-    } else if (target.kind === "gui") {
-      const parent = target.node;
-      if (!parent || parent === node) return;
-      if (!script && guiFind(node.id, [parent])) return;
-      hit.list.splice(hit.index, 1);
-      delete node.parentPart;
-      if (!parent.children) parent.children = [];
-      parent.children.push(node);
-      expanded[parent.id] = true;
-    } else return;
-    renderTree();
-    renderProps();
-    selectGui(node.id);
-    markDirty();
+    if (!canDropDrag(drag, target)) return false;
+    structuralCommit();
+    const parent = targetParentId(target);
+    for (const id of dragIds(drag)) InstanceTree.reparent(game.map, id, parent);
+    syncInstanceParents(); expanded[parent] = true;
+    refreshStudioLights(); renderTree(); renderGui(); renderProps(); markDirty(); structuralCommit(); return true;
   }
 
   function endTreeDrag() {
@@ -1418,7 +1111,7 @@ const StudioEditor = (function () {
     }
     if (node.class === "ScreenGui") {
       const screen = document.createElement("div");
-      screen.className = "stGuiScreen" + (selGui === node ? " isSel" : "");
+      screen.className = "stGuiScreen" + ((objectSelection.has(node.id)||selGui?.id === node.id) ? " isSel" : "");
       screen.dataset.gui = node.id;
       screen.style.display = node.props.Enabled === false ? "none" : "";
       screen.style.zIndex = String(300 + (Number(node.props.DisplayOrder) || 0));
@@ -1443,16 +1136,16 @@ const StudioEditor = (function () {
           ((availH - GUI_DESIGN_H * scale) / 2) + "px;width:" + GUI_DESIGN_W + "px;height:" + GUI_DESIGN_H +
           "px;transform-origin:0 0;transform:scale(" + scale.toFixed(5) + ");";
         screen.appendChild(inner);
-        if (selGui === node) inner.appendChild(guiTag(node));
+        if ((objectSelection.has(node.id)||selGui?.id === node.id)) inner.appendChild(guiTag(node));
         for (const child of node.children || []) if (!isUIModifier(child)) inner.appendChild(buildGuiNode(child, GUI_DESIGN_W, GUI_DESIGN_H));
         return screen;
       }
-      if (selGui === node) screen.appendChild(guiTag(node));
+      if ((objectSelection.has(node.id)||selGui?.id === node.id)) screen.appendChild(guiTag(node));
       for (const child of node.children || []) if (!isUIModifier(child)) screen.appendChild(buildGuiNode(child, parentW, availH));
       return screen;
     }
     const el = document.createElement("div");
-    el.className = "stGui stGui-" + node.class + (selGui === node ? " isSel" : "");
+    el.className = "stGui stGui-" + node.class + ((objectSelection.has(node.id)||selGui?.id === node.id) ? " isSel" : "");
     el.dataset.gui = node.id;
     el.dataset.parentWidth = String(parentW);
     el.dataset.parentHeight = String(parentH);
@@ -1605,7 +1298,7 @@ const StudioEditor = (function () {
     }
     const list = uiMod(node, "UIListLayout"), grid = uiMod(node, "UIGridLayout");
     if (list || grid) layoutGuiChildren(host, childW, childH, list, grid);
-    if (selGui === node) {
+    if ((objectSelection.has(node.id)||selGui?.id === node.id)) {
       el.appendChild(guiTag(node));
       for (const dir of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
         const handle = document.createElement("span");
@@ -1713,7 +1406,7 @@ const StudioEditor = (function () {
     layer.hidden = false;
     layer.innerHTML = "";
     const w = Math.max(1, layer.clientWidth), h = Math.max(1, layer.clientHeight);
-    for (const root of game.map.gui) layer.appendChild(buildGuiNode(root, w, h));
+    for (const root of InstanceTree.guiRoots(game.map)) layer.appendChild(buildGuiNode(root, w, h));
     updateDeviceBar();
   }
 
@@ -1727,7 +1420,8 @@ const StudioEditor = (function () {
     selBoxes = [];
   }
 
-  function selectGui(id) {
+  function selectGui(id, opts) {
+    if(!selectionApplying)return clickObject(id,opts||{});
     const hit = findNode(id);
     selGui = hit ? hit.node : null;
     selService = null;
@@ -1742,6 +1436,7 @@ const StudioEditor = (function () {
   }
 
   function selectService(key) {
+    objectSelection.clear();selectionAnchor=null;
     selService = key;
     selGui = null;
     selContainer = null;
@@ -1755,7 +1450,8 @@ const StudioEditor = (function () {
     updateGizmo();
   }
 
-  function selectContainer(id) {
+  function selectContainer(id, opts) {
+    if(!selectionApplying)return clickObject(id,opts||{});
     const c = containerById(id);
     if (!c) { clearSelection(); return; }
     selContainer = c;
@@ -1778,7 +1474,8 @@ const StudioEditor = (function () {
     syncEditMenu();
   }
 
-  function selectPrompt(id) {
+  function selectPrompt(id, opts) {
+    if(!selectionApplying)return clickObject(id,opts||{});
     const pr = promptById(id);
     if (!pr) { clearSelection(); return; }
     selPrompt = pr;
@@ -1795,7 +1492,8 @@ const StudioEditor = (function () {
     syncEditMenu();
   }
 
-  function selectLight(id) {
+  function selectLight(id, opts) {
+    if(!selectionApplying)return clickObject(id,opts||{});
     const light = lightById(id);
     if (!light) { clearSelection(); return; }
     selLight = light;
@@ -1812,20 +1510,13 @@ const StudioEditor = (function () {
     syncEditMenu();
   }
 
-  function partInContainer(part, id) {
-    let cur = part.parentId || "";
-    const seen = new Set();
-    while (cur && !seen.has(cur)) {
-      if (cur === id) return true;
-      seen.add(cur);
-      const c = containerById(cur);
-      cur = c ? (c.parent || "") : "";
-    }
-    return false;
+  function partInContainer(part,id) {
+    const g=InstanceTree.read(game.map);let parent=g.entries.get(part.row[16])?.parent;
+    while(g.entries.has(parent)){if(parent===id)return true;parent=g.entries.get(parent).parent;}return false;
   }
 
   function containerParts(id) {
-    return parts.filter(p => partInContainer(p, id));
+    const ids=new Set(InstanceTree.read(game.map).descendants(id).filter(e=>e.kind==="part").map(e=>e.id));return parts.filter(p=>ids.has(p.row[16]));
   }
 
   /* ---- explorer rendering ---- */
@@ -1845,7 +1536,8 @@ const StudioEditor = (function () {
     return game.map.containers;
   }
   function containerById(id) { return ensureContainers().find(c => c.id === id) || null; }
-  function containerName(id) { const c = containerById(id); return c ? c.name : ""; }
+  function containerName(id) { const g=InstanceTree.read(game.map),e=g.entries.get(id);return e?InstanceTree.name(e):({workspace:"Workspace",starterGui:"StarterGUI",replicatedStorage:"ReplicatedStorage"}[id]||""); }
+  function instanceParentName(id) { const g=InstanceTree.read(game.map);return containerName(g.entries.get(id)?.parent); }
   function ensurePrompts() {
     if (!game || !game.map) return [];
     if (!Array.isArray(game.map.prompts)) game.map.prompts = [];
@@ -1937,186 +1629,40 @@ const StudioEditor = (function () {
     markDirty();
     return light;
   }
-  function lightRowHtml(light, depth) {
-    return '<div class="rsTreeRow rsChild' + (selLight === light ? " on" : "") + '" data-light="' + esc(light.id) + '" role="treeitem" tabindex="-1" aria-label="' + esc(light.class + " " + light.name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
-      + '<span class="rsTwistyWrap"></span>'
-      + LIGHT_ICON + '<span class="rsTreeName">' + esc(light.name) + "</span>"
-      + '<span class="rsTreeClass">' + esc(light.class) + "</span></div>";
-  }
-  function promptRowHtml(pr, depth) {
-    return '<div class="rsTreeRow rsChild' + (selPrompt === pr ? " on" : "") + '" data-prompt="' + esc(pr.id) + '" role="treeitem" tabindex="-1" aria-label="ProximityPrompt ' + esc(pr.name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
-      + '<span class="rsTwistyWrap"></span>'
-      + PROMPT_ICON + '<span class="rsTreeName">' + esc(pr.name) + "</span>"
-      + '<span class="rsTreeClass">ProximityPrompt</span></div>';
-  }
-  function partRowHtml(p, depth) {
-    const kids = (game.map.workspaceScripts || []).filter(s => s.parentPart === p.name);
-    const prompts = ensurePrompts().filter(pr => pr.part === p.name);
-    const lights = ensureLights().filter(l => l.part === p.name);
-    const total = kids.length + prompts.length + lights.length;
-    const isOpen = expanded[p.key] !== false;
-    let html = '<div class="rsTreeRow rsChild' + (selectedPartSet.has(p) ? " on" : "") + '" data-part="' + p.key + '" draggable="true" role="treeitem" tabindex="-1" aria-label="Part ' + esc(p.name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
-      + twisty(p.key, total > 0)
-      + PART_ICON + '<span class="rsTreeName">' + esc(p.name) + "</span>"
-      + (total ? '<span class="rsTreeClass">' + total + ' child' + (total === 1 ? "" : "ren") + "</span>" : "")
-      + insertBtn("part:" + p.key, "", "Insert a light, script or proximity prompt into " + p.name) + "</div>";
-    if (isOpen && total) {
-      const rows = lights.map(l => lightRowHtml(l, depth + 1))
-        .concat(prompts.map(pr => promptRowHtml(pr, depth + 1)))
-        .concat(kids.map(n => guiRowHtml(n, depth + 1)));
-      html += '<div class="rsTreeKids">' + rows.join("") + "</div>";
-    }
+  function instanceRowHtml(entry, depth, g) {
+    const node = entry.data, cls = InstanceTree.classOf(entry), name = InstanceTree.name(entry);
+    const part = entry.kind === "part" ? parts.find(p => p.row === node) : null;
+    const kind = {node:"gui",container:"container",light:"light",prompt:"prompt",part:"part"}[entry.kind];
+    const key = part ? part.key : entry.id;
+    const selectedRow = objectSelection.size?objectSelection.has(entry.id):part ? selectedPartSet.has(part) : node === selGui || node === selContainer || node === selLight || node === selPrompt;
+    const kids = g.children.get(entry.id) || [], open = expanded[key] !== false;
+    const icon = part ? PART_ICON : entry.kind === "light" ? LIGHT_ICON : entry.kind === "prompt" ? PROMPT_ICON : GUI_ICON[cls] || FOLDER_ICON;
+    let html = '<div class="rsTreeRow rsChild' + (selectedRow ? ' on' : '') + '" data-' + kind + '="' + esc(key) + '" data-object="'+esc(entry.id)+'" aria-selected="'+selectedRow+'" draggable="true" role="treeitem" tabindex="-1" aria-label="' + esc(cls + " " + name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
+      + twisty(key, kids.length > 0) + icon + '<span class="rsTreeName">' + esc(name) + '</span><span class="rsTreeClass">' + esc(cls) + '</span>'
+      + insertBtn("instance:" + entry.id, "", "Insert object into " + name) + '</div>';
+    if (open && kids.length) html += '<div class="rsTreeKids">' + kids.map(e => instanceRowHtml(e, depth + 1, g)).join("") + '</div>';
     return html;
-  }
-  function containerRowHtml(c, depth) {
-    const kids = workspaceRows(c.id, depth + 1);
-    const isOpen = expanded[c.id] !== false;
-    let html = '<div class="rsTreeRow rsChild' + (selContainer === c ? " on" : "") + '" data-container="' + esc(c.id) + '" draggable="true" role="treeitem" tabindex="-1" aria-label="' + esc(c.class + " " + c.name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
-      + twisty(c.id, kids.length > 0)
-      + (GUI_ICON[c.class] || FOLDER_ICON)
-      + '<span class="rsTreeName">' + esc(c.name) + "</span>"
-      + '<span class="rsTreeClass">' + esc(c.class) + "</span>"
-      + insertBtn("container:" + c.id, "", "Insert object into " + c.name)
-      + "</div>";
-    if (isOpen && kids.length) html += '<div class="rsTreeKids">' + kids.join("") + "</div>";
-    return html;
-  }
-  function workspaceRows(parentId, depth) {
-    const out = [];
-    const containers = ensureContainers();
-    for (const c of containers) if ((c.parent || "") === (parentId || "")) out.push(containerRowHtml(c, depth));
-    for (const p of parts) if ((p.parentId || "") === (parentId || "")) out.push(partRowHtml(p, depth));
-    if (!parentId) {
-      for (const node of game.map.workspaceScripts || []) {
-        if (node.parentPart && parts.some(p => p.name === node.parentPart)) continue;
-        out.push(guiRowHtml(node, depth));
-      }
-    }
-    return out;
   }
   function renderTree() {
-    const box = $("stTree");
-    if (!box || !game) return;
-    ensureGui();
-    let html = "";
+    const box = $("stTree"); if (!box || !game) return;
+    ensureGui(); const g = InstanceTree.read(game.map); let html = "";
     for (const svc of SERVICE_ROWS) {
-      const isOpen = expanded[svc.key] !== false;
-      const rows = [];
-      if (svc.key === "workspace") {
-        rows.push(...workspaceRows("", 1));
-      } else if (svc.key === "starterGui") {
-        for (const node of game.map.gui) rows.push(guiRowHtml(node, 1));
-      } else if (svc.key === "replicatedStorage") {
-        for (const node of game.map.replicatedStorage) rows.push(guiRowHtml(node, 1));
-        if (!game.map.replicatedStorage.length) rows.push('<div class="rsTreeNote">Nothing in here yet</div>');
-      }
-      const active = selService === svc.key;
-      html += '<div class="rsTreeRow rsServiceRow' + (active ? " on" : "") + '" data-service="' + svc.key + '" role="treeitem" tabindex="-1" aria-label="' + esc(svc.name) + '">'
-        + twisty(svc.key, rows.length > 0)
-        + FOLDER_ICON
-        + '<span class="rsTreeName">' + svc.name + "</span>"
-        + insertBtn("service:" + svc.key, "", "Insert object into " + svc.name)
-        + "</div>";
-      if (isOpen && rows.length) html += '<div class="rsTreeKids">' + rows.join("") + "</div>";
+      const kids = g.children.get(svc.key) || [], open = expanded[svc.key] !== false;
+      html += '<div class="rsTreeRow rsServiceRow' + (selService === svc.key ? ' on' : '') + '" data-service="' + svc.key + '" role="treeitem" tabindex="-1" aria-label="' + esc(svc.name) + '">'
+        + twisty(svc.key, kids.length > 0) + FOLDER_ICON + '<span class="rsTreeName">' + svc.name + '</span>' + insertBtn("service:" + svc.key, "", "Insert object into " + svc.name) + '</div>';
+      if (open && kids.length) html += '<div class="rsTreeKids">' + kids.map(e => instanceRowHtml(e, 1, g)).join("") + '</div>';
     }
     box.innerHTML = html;
   }
-
-  function guiRowHtml(node, depth) {
-    const kids = guiChildren(node);
-    const isOpen = expanded[node.id] !== false;
-    let html = '<div class="rsTreeRow rsChild' + (selGui === node ? " on" : "") + '" data-gui="' + esc(node.id) + '" draggable="true" role="treeitem" tabindex="-1" aria-label="' + esc(node.class + " " + node.name) + '" style="padding-left:' + (6 + depth * 12) + 'px">'
-      + twisty(node.id, kids.length > 0)
-      + (GUI_ICON[node.class] || FOLDER_ICON)
-      + '<span class="rsTreeName">' + esc(node.name) + "</span>"
-      + '<span class="rsTreeClass">' + esc(node.class) + (node.plugin ? " · plugin" : "") + "</span>"
-      + (isScript(node) || isUIModifier(node) ? "" : insertBtn("gui:" + node.id, "", "Insert object into " + node.name))
-      + "</div>";
-    if (isOpen && kids.length) html += '<div class="rsTreeKids">' + kids.map(kid => guiRowHtml(kid, depth + 1)).join("") + "</div>";
-    return html;
-  }
-
   /* ---- insert menu ---- */
-  function insertablesFor(target) {
-    if (!target) return [];
-    if (target.kind === "workspace") {
-      return SHAPES.map((name, shape) => ({ label: name, shape }))
-        .concat([{ label: "Folder", cls: "Folder" }, { label: "Model", cls: "Model" }, { label: "Script", cls: "Script" }, { label: "LocalScript", cls: "LocalScript" }]);
-    }
-    if (target.kind === "container") {
-      return SHAPES.map((name, shape) => ({ label: name, shape }))
-        .concat([{ label: "Folder", cls: "Folder" }, { label: "Model", cls: "Model" }]);
-    }
-    if (target.kind === "part") {
-      return [{ label: "PointLight", cls: "PointLight" }, { label: "SpotLight", cls: "SpotLight" }, { label: "SurfaceLight", cls: "SurfaceLight" }]
-        .concat([{ label: "ProximityPrompt", cls: "ProximityPrompt" }, { label: "Script", cls: "Script" }, { label: "LocalScript", cls: "LocalScript" }]);
-    }
-    if (target.kind === "replicatedStorage") {
-      return [{ label: "Script", cls: "Script" }, { label: "LocalScript", cls: "LocalScript" }];
-    }
-    if (target.kind === "starterGui") {
-      return [
-        { label: "ScreenGui", cls: "ScreenGui" },
-        { label: "Folder", cls: "Folder" },
-        { label: "Script", cls: "Script" },
-        { label: "LocalScript", cls: "LocalScript" },
-      ];
-    }
-    if (target.kind === "gui" && target.node) {
-      const c = target.node.class;
-      if (isUIModifier(target.node)) return [];
-      const mods = UI_MODIFIERS.map(cls => ({ label: cls, cls }));
-      if (c === "ScreenGui") {
-        return [
-          { label: "Frame", cls: "Frame" },
-          { label: "ScrollingFrame", cls: "ScrollingFrame" },
-          { label: "TextLabel", cls: "TextLabel" },
-          { label: "TextButton", cls: "TextButton" },
-          { label: "TextBox", cls: "TextBox" },
-          { label: "ImageLabel", cls: "ImageLabel" },
-          { label: "ImageButton", cls: "ImageButton" },
-          { label: "Folder", cls: "Folder" },
-        ];
-      }
-      if (c === "Frame") {
-        return [
-          { label: "Frame", cls: "Frame" },
-          { label: "ScrollingFrame", cls: "ScrollingFrame" },
-          { label: "TextLabel", cls: "TextLabel" },
-          { label: "TextButton", cls: "TextButton" },
-          { label: "TextBox", cls: "TextBox" },
-          { label: "ImageLabel", cls: "ImageLabel" },
-          { label: "ImageButton", cls: "ImageButton" },
-          { label: "Folder", cls: "Folder" },
-        ].concat(mods);
-      }
-      if (c === "ScrollingFrame") {
-        return [
-          { label: "Frame", cls: "Frame" },
-          { label: "ScrollingFrame", cls: "ScrollingFrame" },
-          { label: "TextLabel", cls: "TextLabel" },
-          { label: "TextButton", cls: "TextButton" },
-          { label: "TextBox", cls: "TextBox" },
-          { label: "ImageLabel", cls: "ImageLabel" },
-          { label: "ImageButton", cls: "ImageButton" },
-          { label: "Folder", cls: "Folder" },
-        ].concat(mods);
-      }
-      if (c === "Folder") {
-        return [
-          { label: "Frame", cls: "Frame" },
-          { label: "ScrollingFrame", cls: "ScrollingFrame" },
-          { label: "TextLabel", cls: "TextLabel" },
-          { label: "TextButton", cls: "TextButton" },
-          { label: "TextBox", cls: "TextBox" },
-          { label: "ImageLabel", cls: "ImageLabel" },
-          { label: "ImageButton", cls: "ImageButton" },
-          { label: "Folder", cls: "Folder" },
-        ];
-      }
-      if (c === "TextLabel" || c === "TextButton" || c === "TextBox" || c === "ImageLabel" || c === "ImageButton") return mods;
-    }
-    return [];
+
+  function insertablesFor() {
+    return [{label:"ScreenGui",cls:"ScreenGui"},{label:"Frame",cls:"Frame"},{label:"ScrollingFrame",cls:"ScrollingFrame"},
+      {label:"TextLabel",cls:"TextLabel"},{label:"TextButton",cls:"TextButton"},{label:"TextBox",cls:"TextBox"},
+      {label:"ImageLabel",cls:"ImageLabel"},{label:"ImageButton",cls:"ImageButton"},
+      {label:"Script",cls:"Script"},{label:"LocalScript",cls:"LocalScript"},{label:"Folder",cls:"Folder"},{label:"Model",cls:"Model"}]
+      .concat(SHAPES.map((name,shape)=>({label:name,shape})), LIGHT_CLASSES.map(cls=>({label:cls,cls})),
+        [{label:"ProximityPrompt",cls:"ProximityPrompt"}], JointObjects.classes.map(cls=>({label:cls,cls})), UI_MODIFIERS.map(cls=>({label:cls,cls})));
   }
 
   function openInsertMenu(anchor, target) {
@@ -2144,54 +1690,48 @@ const StudioEditor = (function () {
     insertTarget = null;
   }
 
+  function insertInstance(parent, cls, shape) {
+    structuralCommit(); ensureGui(); let data, id;
+    if (!cls || cls === "Part") { addPart(shape == null ? 1 : shape); const part = parts[parts.length - 1]; data = part.row; id = data[16]; }
+    else if (cls === "Folder" || cls === "Model") { data = addContainer(cls, ""); id = data.id; }
+    else if (LIGHT_CLASSES.includes(cls)) { const part = InstanceTree.read(game.map).part(parent); data = addLight({name:part ? InstanceTree.name(part) : "",key:parent}, cls); id = data.id; }
+    else if (cls === "ProximityPrompt") { const part = InstanceTree.read(game.map).part(parent); data = addPrompt({name:part ? InstanceTree.name(part) : "",key:parent}); id = data.id; }
+    else { data = newGuiNode(cls, game.map.gui); game.map.gui.push(data); id = data.id; }
+    InstanceTree.reparent(game.map, id, parent); syncInstanceParents(); expanded[parent] = true;
+    refreshStudioLights(); renderTree(); renderGui(); selectInstance(id); markDirty(); structuralCommit(); return id;
+  }
+  function selectInstance(id) {
+    const e = InstanceTree.read(game.map).entries.get(id); if (!e) return;
+    if (e.kind === "part") { const p = parts.find(p => p.row === e.data); if (p) selectPart(p.key); }
+    else if (e.kind === "container") selectContainer(id);
+    else if (e.kind === "light") selectLight(id);
+    else if (e.kind === "prompt") selectPrompt(id);
+    else selectGui(id);
+  }
+  function setObjectSelection(ids,primary){
+    const g=InstanceTree.read(game.map);ids=[...new Set(ids)].filter(id=>g.entries.has(id));
+    if(!ids.length){clearSelection();return;}
+    objectSelection=new Set(ids);primary=objectSelection.has(primary)?primary:ids.at(-1);if(!selectionAnchor)selectionAnchor=primary;
+    selectionApplying=true;
+    try{selectInstance(primary);}finally{selectionApplying=false;}
+    const partIds=new Set(ids.filter(id=>g.entries.get(id).kind==="part"));
+    for(const id of ids)if(g.entries.get(id).data.class==="Model")for(const e of g.descendants(id))if(e.kind==="part")partIds.add(e.id);
+    const selectedList=parts.filter(p=>partIds.has(p.row[16]));setPartSelection(selectedList,selectedList.find(p=>p.row[16]===primary));
+    renderTree();renderGui();renderProps();updateGizmo();syncEditMenu();
+  }
+  function clickObject(id,opts={}){
+    const current=[...objectSelection];let ids;
+    if(opts.range&&selectionAnchor){const visible=[...$("stTree").querySelectorAll("[data-object]")].map(el=>el.dataset.object),a=visible.indexOf(selectionAnchor),b=visible.indexOf(id);ids=a>=0&&b>=0?visible.slice(Math.min(a,b),Math.max(a,b)+1):[id];if(opts.additive)ids=[...new Set([...current,...ids])];}
+    else if(opts.additive){ids=current.includes(id)?current.filter(x=>x!==id):current.concat(id);selectionAnchor=id;}
+    else{ids=[id];selectionAnchor=id;}
+    setObjectSelection(ids,id);
+  }
   function insertFromMenu(btn) {
-    const target = insertTarget;
-    closeInsertMenu();
-    if (!target) return;
-    const cls = btn.dataset.cls;
-    if (target.kind === "workspace") {
-      if (cls === "Folder" || cls === "Model") { addContainer(cls, ""); return; }
-      if (cls) { insertNodeInto(game.map.workspaceScripts, cls); return; }
-      const shape = btn.dataset.shape === "" ? 1 : +btn.dataset.shape;
-      addPart(shape);
-      return;
-    }
-    if (target.kind === "container") {
-      if (cls === "Folder" || cls === "Model") { addContainer(cls, target.node.id); return; }
-      const shape = btn.dataset.shape === "" ? 1 : +btn.dataset.shape;
-      addPart(shape, target.node.id);
-      expanded[target.node.id] = true;
-      return;
-    }
-    if (target.kind === "part") {
-      if (LIGHT_CLASSES.includes(cls)) { addLight(target.part, cls); return; }
-      if (cls === "ProximityPrompt") { addPrompt(target.part); return; }
-      if (cls) {
-        const node = insertNodeInto(game.map.workspaceScripts, cls);
-        node.parentPart = target.part.name;
-        renderTree();
-        selectGui(node.id);
-      }
-      return;
-    }
-    if (target.kind === "replicatedStorage") {
-      if (cls) { insertNodeInto(game.map.replicatedStorage, cls); }
-      return;
-    }
-    if (cls) {
-      insertGui(target.kind === "gui" ? target.node : null, cls);
-    }
+    const target = insertTarget; closeInsertMenu(); if (!target) return;
+    insertInstance(targetParentId(target), btn.dataset.cls, btn.dataset.shape === "" ? 1 : Number(btn.dataset.shape));
   }
 
-  function insertNodeInto(list, cls) {
-    ensureGui();
-    const node = newGuiNode(cls, list);
-    list.push(node);
-    renderTree();
-    selectGui(node.id);
-    markDirty();
-    return node;
-  }
+
 
   function addContainer(cls, parentId) {
     ensureGui();
@@ -2327,8 +1867,18 @@ const StudioEditor = (function () {
     let html = '<div class="rsPropGroup">Data</div>'
       + '<div class="rsPropRow"><span class="rsPropLabel">Name</span><input type="text" data-gp="Name" maxlength="40" value="' + esc(node.name) + '"></div>'
       + '<div class="rsPropRow"><span class="rsPropLabel">Class</span><span class="rsPropVal">' + esc(node.class) + "</span></div>"
-      + '<div class="rsPropRow"><span class="rsPropLabel">Parent</span><span class="rsPropVal">' + (guiFind(node.id, GUI_ROOTS()) && guiFind(node.id, GUI_ROOTS()).parent ? esc(guiFind(node.id, GUI_ROOTS()).parent.name) : "StarterGUI") + "</span></div>";
+      + '<div class="rsPropRow"><span class="rsPropLabel">Parent</span><span class="rsPropVal">' + esc(instanceParentName(node.id)) + "</span></div>";
 
+    if (JointObjects.classes.includes(node.class)) {
+      const graph=InstanceTree.read(game.map),available=[...graph.entries.values()].filter(e=>e.kind==="part");
+      for(const key of ["Part0","Part1"]) html+='<div class="rsPropRow"><span class="rsPropLabel">'+key+'</span><select data-gp="'+key+'"><option value="">None</option>'+available.map(e=>'<option value="'+esc(e.id)+'"'+(p[key]===e.id?' selected':'')+'>'+esc(InstanceTree.name(e))+'</option>').join("")+'</select></div>';
+      html+=guiBoolRow("Enabled","Enabled",p.Enabled!==false)+'<div class="rsPropRow"><span class="rsPropLabel">Active</span><span class="rsPropVal" data-joint-active>'+String(jointAssembly.active.has(node.id))+'</span></div>';
+      for(const key of node.class==="Motor6D"?["C0","C1","Transform"]:node.class==="Weld"?["C0","C1"]:[]){
+        const values=JointObjects.components(p[key]||JointObjects.identity());html+='<div class="rsPropGroup">'+key+'</div>';
+        for(const [label,start]of [["Position",0],["Rotation",3]])html+='<div class="rsPropRow"><span class="rsPropLabel">'+label+'</span><span class="rsVec">'+["X","Y","Z"].map((axis,i)=>'<label>'+axis+'<input type="number" step="'+(start?'1':'.1')+'" data-joint-frame="'+key+'" data-axis="'+(start+i)+'" value="'+round(values[start+i],1000)+'"></label>').join("")+'</span></div>';
+      }
+      box.innerHTML=html;return;
+    }
     if (isUIModifier(node)) {
       html += '<div class="rsPropGroup">' + esc(node.class) + "</div>" + uiModifierRows(node);
       box.innerHTML = html;
@@ -2422,6 +1972,11 @@ const StudioEditor = (function () {
   function onGuiProp(input) {
     if (!selGui) return;
     const node = selGui, p = node.props;
+    if(JointObjects.classes.includes(node.class)&&input.dataset.gp!=="Name"){
+      if(input.dataset.jointFrame){const key=input.dataset.jointFrame,values=JointObjects.components(p[key]);values[Number(input.dataset.axis)]=Number(input.value)||0;JointObjects.setProperty(game.map,node,key,JointObjects.euler(...values));}
+      else if(!JointObjects.setProperty(game.map,node,input.dataset.gp,input.type==="checkbox"?input.checked:input.value)){if(input.type==="checkbox")input.checked=!!p[input.dataset.gp];else input.value=p[input.dataset.gp]||"";}
+      markDirty();return;
+    }
     const num = (v, fallback) => { const n = parseFloat(v); return Number.isFinite(n) ? n : fallback; };
     if (input.dataset.gpudim) {
       const values = parseUdim(input.value);
@@ -2478,10 +2033,11 @@ const StudioEditor = (function () {
   /* ---- alignment, dragging and resizing on the overlay ---- */
   function guiElement(id) { return $("stGuiLayer").querySelector('[data-gui="' + CSS.escape(id) + '"]'); }
   function guiPositionManaged(node) {
-    let hit = guiFind(node.id, GUI_ROOTS()), parent = hit && hit.parent;
-    while (parent && parent.class === "Folder") { hit = guiFind(parent.id, GUI_ROOTS()); parent = hit && hit.parent; }
-    return !!(parent && (uiMod(parent, "UIListLayout") || uiMod(parent, "UIGridLayout")));
+    const g=InstanceTree.read(game.map); let parent=g.entries.get(g.entries.get(node.id)?.parent);
+    while(parent&&!InstanceTree.visual.has(InstanceTree.classOf(parent)))parent=g.entries.get(parent.parent);
+    return !!parent&&(g.children.get(parent.id)||[]).some(e=>["UIListLayout","UIGridLayout"].includes(InstanceTree.classOf(e)));
   }
+
   function guiMatrix(host) {
     let matrix = new DOMMatrix();
     for (let el = host; el && el !== $("stGuiLayer"); el = el.parentElement) {
@@ -2557,6 +2113,7 @@ const StudioEditor = (function () {
       const handle = e.target.closest("[data-handle]"), el = e.target.closest("[data-gui]");
       if (!el) return;
       const id = el.dataset.gui, handleDir = handle ? handle.dataset.handle : "";
+      if(e.ctrlKey||e.metaKey||e.shiftKey){selectGui(id,{additive:e.ctrlKey||e.metaKey,range:e.shiftKey});e.preventDefault();e.stopPropagation();return;}
       selectGui(id);
       if (!selGui || selGui.class === "ScreenGui" || guiPositionManaged(selGui)) { e.preventDefault(); e.stopPropagation(); return; }
       const current = guiElement(id), host = current.parentElement;
@@ -2594,7 +2151,7 @@ const StudioEditor = (function () {
       const el = e.target.closest("[data-gui]");
       if (!el) return;
       e.preventDefault(); selectGui(el.dataset.gui);
-      const hit = guiFind(el.dataset.gui, GUI_ROOTS());
+      const hit = findAnyNode(el.dataset.gui);
       if (hit) openContextMenu(e.clientX, e.clientY, { kind: "gui", node: hit.node, el: null });
     });
   }
@@ -2652,10 +2209,29 @@ const StudioEditor = (function () {
      block scripting (Script = server, LocalScript = client)
      ===================================================================== */
   const SCRIPT_BLOCKS = {
+    onCharacterAdded: {cat:"rig",label:"when character spawns",args:{},hat:true},
+    jointTransform: {cat:"rig",label:"pose joint {joint} offset {x} {y} {z} rotation {rx} {ry} {rz}",args:{joint:"RightShoulder",x:"0",y:"0",z:"0",rx:"0",ry:"0",rz:"0"}},
+    jointEnabled: {cat:"rig",label:"set joint {joint} enabled {on}",args:{joint:"RightShoulder",on:"true"}},
+    characterPartColor: {cat:"rig",label:"set character part {bodyPart} colour {color}",args:{bodyPart:"Head",color:"#ffaa44"}},
+    createCharacterJoint: {cat:"rig",label:"create {jointClass} joint {joint} from {bodyPart0} to {bodyPart1}",args:{jointClass:"WeldConstraint",joint:"MyWeld",bodyPart0:"Torso",bodyPart1:"Head"}},
+    onServerEvent: {cat:"security",label:"when server receives {event}",args:{event:"MyEvent"},hat:true},
+    onClientEvent: {cat:"security",label:"when client receives {event}",args:{event:"MyEvent"},hat:true},
+    fireServer: {cat:"security",label:"send {event} to server with text {value}",args:{event:"MyEvent",value:""}},
+    fireClient: {cat:"security",label:"send {event} to user {userId} with text {value}",args:{event:"MyEvent",userId:"",value:""}},
+    setRemoteField: {cat:"security",label:"set {var} to event field {field}",args:{var:"",field:"action"}},
+    setPrivateVar: {cat:"security",label:"set server private {privateVar} to {value}",args:{privateVar:"Secret",value:""}},
+    getPrivateVar: {cat:"security",label:"set {var} to server private {privateVar}",args:{var:"",privateVar:"Secret"}},
+    ifServer: {cat:"security",label:"if running on server",args:{},body:true,elseBody:true},
+    ifUserId: { cat: "flow", label: "if user is {userId}", args: { userId: "" }, body: true, elseBody: true },
+    ifNotUserId: { cat: "flow", label: "if user is not {userId}", args: { userId: "" }, body: true, elseBody: true },
+    ifUserInList: { cat: "flow", label: "if user ID is in {userIds}", args: { userIds: "" }, body: true, elseBody: true },
+    setVarUserId: { cat: "var", label: "set {var} to user ID", args: { var: "UserId" } },
+    setVarUserName: { cat: "var", label: "set {var} to username", args: { var: "Username" } },
     promptGamepass: { cat: "shop", label: "prompt player to buy gamepass {passId}", args: { passId: "" } },
     ifOwnsGamepass: { cat: "shop", label: "if player owns gamepass {passId}", args: { passId: "" }, body: true, elseBody: true },
     onGamepassPurchased: { cat: "shop", label: "when gamepass {passId} is purchased", args: { passId: "" }, hat: true },
     onStart: { cat: "event", label: "when game starts", args: {}, hat: true },
+    onPlayerJoined: { cat: "event", label: "when a player joins (server)", args: {}, hat: true },
     onClick: { cat: "event", label: "when {target} is clicked", args: { target: "" }, hat: true },
     onHover: { cat: "event", label: "when {target} is hovered", args: { target: "" }, hat: true },
     onTouch: { cat: "event", label: "when player touches {part}", args: { part: "" }, hat: true },
@@ -2838,12 +2414,45 @@ const StudioEditor = (function () {
     damageOverTime: { cat: "world", label: "damage player {n} every second for {seconds} seconds", args: { n: "5", seconds: "5" } },
     healOverTime: { cat: "world", label: "heal player {n} every second for {seconds} seconds", args: { n: "5", seconds: "5" } },
   };
-  const BLOCK_CATS = { shop: "Gamepasses", event: "Events", flow: "Flow", var: "Variables", ui: "UI", part: "Parts", world: "Player & Weather", debug: "Debug" };
-  const BLOCK_COLORS = { shop: "#793f9b", event: "#8a6a2f", flow: "#7c5a2d", var: "#9a5a2c", ui: "#2f5d8a", part: "#35664a", world: "#4a5568", debug: "#5a4a7a" };
+  const BLOCK_CATS = { security:"Server & Security",rig:"Character & Joints",shop: "Gamepasses", event: "Events", flow: "Flow", var: "Variables", ui: "UI", part: "Parts", world: "Player & Weather", debug: "Debug" };
+  const BLOCK_COLORS = { security:"#8a4c26",rig:"#376d74",shop: "#793f9b", event: "#8a6a2f", flow: "#7c5a2d", var: "#9a5a2c", ui: "#2f5d8a", part: "#35664a", world: "#4a5568", debug: "#5a4a7a" };
   const BLOCK_PROPS = ["Text", "TextColor3", "TextSize", "TextTransparency", "BackgroundColor3", "BackgroundTransparency", "BorderSizePixel", "Visible", "ZIndex", "Position", "Size", "ScaleChildren", "ChildScaleMode", "Rotation", "Image", "ImageTransparency", "CanvasSize", "CanvasPosition", "ScrollBarThickness", "ScrollBarImageColor3", "ScrollingDirection"];
   const BLOCK_OPS = ["=", "≠", "<", ">", "≥", "≤"];
 
-  let scriptEdit = null, selectedBlock = null, blockSeq = 0, blockClip = null, blockSearch = "", codeCM = null;
+  let scriptEdit = null, selectedBlock = null, blockSeq = 0, blockClip = null, blockSearch = "", codeCM = null, loadingScriptCode = false;
+
+  function scriptEditorState() {
+    return scriptEdit ? { id:scriptEdit.id, mode:scriptEdit.mode, blocks:JSON.stringify(scriptEdit.blocks || []) } : null;
+  }
+
+  function loadScriptCode() {
+    const cm = ensureCodeMirror(), value = scriptEdit.code || "";
+    if (cm) {
+      if (cm.getValue() !== value) {
+        loadingScriptCode = true;
+        try { cm.setValue(value); } finally { loadingScriptCode = false; }
+      }
+    } else $("stCodeText").value = value;
+  }
+
+  function restoreScriptEditor(previous) {
+    if (!previous) return;
+    const node = findAnyNode(previous.id)?.node;
+    if (!isScript(node)) { closeScriptEditor(); return; }
+    scriptEdit = node;
+    selectedBlock = selectedBlock ? blockById(node.blocks || [], selectedBlock.id) : null;
+    $("stScriptName").value = node.name;
+    if (node.mode !== previous.mode) setScriptMode(node.mode, true);
+    else if (node.mode === "code") loadScriptCode();
+    else if (JSON.stringify(node.blocks || []) !== previous.blocks) renderBlocks();
+    else updateBlockTools();
+  }
+
+  function selectBlock(id) {
+    selectedBlock = blockById(scriptEdit?.blocks || [], id);
+    for (const el of document.querySelectorAll("#stScriptStack [data-block]")) el.classList.toggle("isSel", el.dataset.block === selectedBlock?.id);
+    updateBlockTools();
+  }
   let blkDrag = null, blkDropLine = null, blkClickSuppress = 0;
 
   function blockColor(type) {
@@ -2976,10 +2585,12 @@ const StudioEditor = (function () {
       if (target.kind === "trash" && drag.payload.from === "script") {
         const entry = findBlockEntry(scriptEdit.blocks || [], drag.payload.id);
         if (entry) {
+          structuralCommit();
           entry.list.splice(entry.index, 1);
           if (selectedBlock && selectedBlock.id === drag.payload.id) selectedBlock = null;
           markDirty();
           renderBlocks();
+          structuralCommit();
         }
       } else if (target.kind === "stack") {
         applyBlockDrop(drag.payload, target.ownerId, target.index);
@@ -3020,7 +2631,10 @@ const StudioEditor = (function () {
 
   function setHat(block) {
     if (!scriptEdit || !block) return;
+    structuralCommit();
     const root = scriptEdit.blocks || (scriptEdit.blocks = []);
+    const existing = findBlockEntry(root, block.id);
+    if (existing) existing.list.splice(existing.index, 1);
     for (let i = root.length - 1; i >= 0; i--) {
       if (SCRIPT_BLOCKS[root[i].type] && SCRIPT_BLOCKS[root[i].type].hat) root.splice(i, 1);
     }
@@ -3028,6 +2642,7 @@ const StudioEditor = (function () {
     selectedBlock = block;
     markDirty();
     renderBlocks();
+    structuralCommit();
   }
 
   function promptVariable() {
@@ -3067,16 +2682,7 @@ const StudioEditor = (function () {
     renderBlocks();
   }
 
-  function guiNamesForScripts() {
-    const names = [];
-    (function walk(list) {
-      for (const node of list || []) {
-        if (!isScript(node) && node.class !== "Folder") names.push(node.name);
-        if (node.children) walk(node.children);
-      }
-    })(game.map.gui);
-    return Array.from(new Set(names));
-  }
+  function guiNamesForScripts() { return [...new Set(InstanceTree.nodes(game.map).filter(n=>InstanceTree.visual.has(n.class)).map(n=>n.name))]; }
 
   function blockSlotPlaceholder(key) {
     return ({ target: "object", prop: "property", promptProp: "property", partProp: "property", op: "=", n: "number", text: "text", value: "value", on: "yes / no", key: "key", var2: "variable", var3: "variable", partVar: "variable", part2: "part", mop: "+", min: "number", max: "number", sx: "size", sy: "size", sz: "size", material: "material", shape: "shape" })[key] || key;
@@ -3085,20 +2691,22 @@ const StudioEditor = (function () {
   function blockInputHtml(key, block) {
     const value = block.args[key] == null ? "" : block.args[key];
     const common = ' data-arg="' + key + '" draggable="false"';
+    const choices = list => value !== "" && !list.includes(value) ? list.concat(value) : list;
+    if (key === "jointClass") return '<select class="blkInput"' + common + ">" + optionList(["Motor6D","Weld","WeldConstraint"],value) + "</select>";
     if (key === "target") {
-      const names = guiNamesForScripts();
+      const names = choices(guiNamesForScripts());
       return '<select class="blkInput"' + common + '><option value="">— object —</option>'
         + names.map(n => '<option value="' + esc(n) + '"' + (n === value ? " selected" : "") + ">" + esc(n) + "</option>").join("")
         + "</select>";
     }
     if (key === "part" || key === "part2") {
-      const names = Array.from(new Set(parts.map(p => p.name)));
+      const names = choices(Array.from(new Set(parts.map(p => p.name))));
       return '<select class="blkInput"' + common + '><option value="">— part —</option>'
         + names.map(n => '<option value="' + esc(n) + '"' + (n === value ? " selected" : "") + ">" + esc(n) + "</option>").join("")
         + "</select>";
     }
     if (key === "var" || key === "var3" || key === "partVar") {
-      const vars = (game && game.map && game.map.vars) ? Object.keys(game.map.vars) : [];
+      const vars = choices((game && game.map && game.map.vars) ? Object.keys(game.map.vars) : []);
       return '<select class="blkInput"' + common + '><option value="">— variable —</option>'
         + vars.map(n => '<option value="' + esc(n) + '"' + (n === value ? " selected" : "") + ">" + esc(n) + "</option>").join("")
         + "</select>";
@@ -3118,7 +2726,7 @@ const StudioEditor = (function () {
       return '<select class="blkInput"' + common + ">" + list.map(([v, label]) => '<option value="' + v + '"' + (v === value ? " selected" : "") + ">" + label + "</option>").join("") + "</select>";
     }
     if (key === "var2") {
-      const vars = (game && game.map && game.map.vars) ? Object.keys(game.map.vars) : [];
+      const vars = choices((game && game.map && game.map.vars) ? Object.keys(game.map.vars) : []);
       return '<select class="blkInput"' + common + '><option value="">— variable —</option>'
         + vars.map(n => '<option value="' + esc(n) + '"' + (n === value ? " selected" : "") + ">" + esc(n) + "</option>").join("")
         + "</select>";
@@ -3132,7 +2740,7 @@ const StudioEditor = (function () {
       return '<select class="blkInput"' + common + '><option value="true"' + (on ? " selected" : "") + ">yes</option><option value=\"false\"" + (on ? "" : " selected") + ">no</option></select>";
     }
     if (key === "color") return '<input class="blkInput blkColor" type="color"' + common + ' value="' + esc(value || "#ff4444") + '">';
-    if (key === "x" || key === "y" || key === "z" || key === "x2" || key === "y2" || key === "z2" || key === "vx" || key === "vy" || key === "vz") return '<input class="blkInput blkAxis" type="number" step="1"' + common + ' value="' + esc(value) + '">';
+    if (key === "rx" || key === "ry" || key === "rz" || key === "x" || key === "y" || key === "z" || key === "x2" || key === "y2" || key === "z2" || key === "vx" || key === "vy" || key === "vz") return '<input class="blkInput blkAxis" type="number" step="1"' + common + ' value="' + esc(value) + '">';
     if (["n", "sx", "sy", "sz", "seconds", "strength", "height", "speed", "intensity", "radius", "force", "damage", "count", "size", "near", "far", "times", "life", "gravity"].includes(key)) return '<input class="blkInput blkNum" type="number" step="0.1"' + common + ' value="' + esc(value) + '">';
     return '<input class="blkInput blkText" type="text"' + common + ' value="' + esc(value) + '">';
   }
@@ -3150,7 +2758,7 @@ const StudioEditor = (function () {
 
   function renderScriptProps(box, node) {
     const key = listKeyOf(node);
-    const parentName = node.parentPart || (key === "workspaceScripts" ? "Workspace" : key === "replicatedStorage" ? "ReplicatedStorage" : "StarterGUI");
+    const parentName = instanceParentName(node.id);
     const blocks = (node.blocks || []).length;
     box.innerHTML =
       '<div class="rsPropGroup">Data</div>'
@@ -3175,7 +2783,7 @@ const StudioEditor = (function () {
       },
     });
     codeCM.on("change", () => {
-      if (!scriptEdit) return;
+      if (!scriptEdit || loadingScriptCode) return;
       scriptEdit.code = codeCM.getValue();
       markDirty();
     });
@@ -3198,7 +2806,7 @@ const StudioEditor = (function () {
       if (!scriptEdit.code) scriptEdit.code = 'print("Hello World")\n';
       const cm = ensureCodeMirror();
       if (cm) {
-        cm.setValue(scriptEdit.code);
+        loadScriptCode();
         setTimeout(() => { cm.refresh(); if (!silent) cm.focus(); }, 0);
       } else {
         const ta = $("stCodeText");
@@ -3212,8 +2820,12 @@ const StudioEditor = (function () {
     if (!silent) markDirty();
   }
 
-  function openScriptEditor(node) {
+  async function openScriptEditor(node) {
     if (!isScript(node) || playing) return;
+    if (window.StudioTeam?.isActive() && !await StudioTeam.acquireScript(node.id)) return;
+    if (!running || playing) return;
+    const current = findAnyNode(node.id);
+    if (current) node = current.node;
     endBlockDrag();
     closeInsertMenu();
     closeContextMenu();
@@ -3237,6 +2849,7 @@ const StudioEditor = (function () {
     endBlockDrag();
     panel.hidden = true;
     scriptEdit = null;
+    if (window.StudioTeam?.isActive()) StudioTeam.releaseScript();
     selectedBlock = null;
     renderTree();
     renderProps();
@@ -3323,18 +2936,27 @@ const StudioEditor = (function () {
       alt.classList.add("blkBody", "blkElseBody");
       el.appendChild(alt);
     }
-    for (const input of el.querySelectorAll("[data-arg]")) {
-      const set = () => { block.args[input.dataset.arg] = input.value; markDirty(); };
+    // Bind only this row. Descendant rows have their own block handlers.
+    for (const input of el.querySelectorAll(":scope > .blkRow [data-arg]")) {
+      const set = () => {
+        // Team refreshes and undo replace map objects, even when values match.
+        const current = blockById(scriptEdit?.blocks || [], block.id);
+        if (!current) return;
+        current.args[input.dataset.arg] = input.value;
+        markDirty();
+      };
       input.addEventListener("input", set);
       input.addEventListener("change", set);
+      input.addEventListener("focus", () => { structuralCommit(); selectBlock(block.id); });
+      input.addEventListener("blur", structuralCommit);
       input.addEventListener("pointerdown", e => e.stopPropagation());
       input.addEventListener("dragstart", e => e.preventDefault());
     }
     el.addEventListener("click", e => {
+      e.stopPropagation();
       if (Date.now() < blkClickSuppress) return;
       if (e.target.closest("input,select")) return;
-      selectedBlock = block;
-      renderBlocks();
+      selectBlock(block.id);
     });
     return el;
   }
@@ -3414,11 +3036,12 @@ const StudioEditor = (function () {
       if (payload.from === "palette") setHat(newBlock(payload.type));
       else {
         const entry = findBlockEntry(scriptEdit.blocks || [], payload.id);
-        if (entry) { entry.list.splice(entry.index, 1); setHat(entry.block); }
+        if (entry) setHat(entry.block);
       }
       return;
     }
-    const owner = ownerId === "root" ? null : blockById(scriptEdit.blocks || [], ownerId.replace(/:else$/, ""));
+    const parentId = ownerId.replace(/:else$/, "");
+    const owner = ownerId === "root" ? null : blockById(scriptEdit.blocks || [], parentId);
     const targetList = ownerId === "root"
       ? (scriptEdit.blocks || (scriptEdit.blocks = []))
       : ownerId.slice(-5) === ":else"
@@ -3428,12 +3051,14 @@ const StudioEditor = (function () {
     if (payload.from === "palette") {
       const block = newBlock(payload.type);
       if (!block) return;
+      structuralCommit();
       targetList.splice(Math.max(0, Math.min(index, targetList.length)), 0, block);
       selectedBlock = block;
     } else {
       const entry = findBlockEntry(scriptEdit.blocks || [], payload.id);
       if (!entry) return;
-      if (payload.id === ownerId || blockContainsId(entry.block, ownerId)) return;
+      if (payload.id === parentId || blockContainsId(entry.block, parentId)) return;
+      structuralCommit();
       const sameList = entry.list === targetList;
       entry.list.splice(entry.index, 1);
       let at = index;
@@ -3443,15 +3068,18 @@ const StudioEditor = (function () {
     }
     markDirty();
     renderBlocks();
+    structuralCommit();
   }
 
   function deleteSelectedBlock() {
     if (!scriptEdit || !selectedBlock) return;
+    structuralCommit();
     const entry = findBlockEntry(scriptEdit.blocks || [], selectedBlock.id);
     if (entry) entry.list.splice(entry.index, 1);
     selectedBlock = null;
     markDirty();
     renderBlocks();
+    structuralCommit();
   }
 
   function cloneBlockTree(block) {
@@ -3467,11 +3095,13 @@ const StudioEditor = (function () {
     if (!scriptEdit || !selectedBlock) return;
     blockClip = JSON.parse(JSON.stringify(selectedBlock));
     if (cut) {
+      structuralCommit();
       const entry = findBlockEntry(scriptEdit.blocks || [], selectedBlock.id);
       if (entry) entry.list.splice(entry.index, 1);
       selectedBlock = null;
       markDirty();
       renderBlocks();
+      structuralCommit();
     }
     updateBlockTools();
   }
@@ -3482,6 +3112,7 @@ const StudioEditor = (function () {
     const def = SCRIPT_BLOCKS[copy.type];
     if (!def) return;
     if (def.hat) { setHat(copy); return; }
+    structuralCommit();
     let list = scriptEdit.blocks || (scriptEdit.blocks = []);
     let index = list.length;
     if (selectedBlock) {
@@ -3492,6 +3123,7 @@ const StudioEditor = (function () {
     selectedBlock = copy;
     markDirty();
     renderBlocks();
+    structuralCommit();
   }
 
   function duplicateSelectedBlock() {
@@ -3506,10 +3138,12 @@ const StudioEditor = (function () {
     if (!entry) return;
     const at = entry.index + delta;
     if (at < 0 || at >= entry.list.length) return;
+    structuralCommit();
     entry.list.splice(entry.index, 1);
     entry.list.splice(at, 0, entry.block);
     markDirty();
     renderBlocks();
+    structuralCommit();
   }
 
   function updateBlockTools() {
@@ -3588,10 +3222,12 @@ const StudioEditor = (function () {
         const block = newBlock(item.dataset.palette);
         if (!block) return;
         if (SCRIPT_BLOCKS[block.type].hat) { setHat(block); return; }
+        structuralCommit();
         (scriptEdit.blocks || (scriptEdit.blocks = [])).push(block);
         selectedBlock = block;
         markDirty();
         renderBlocks();
+        structuralCommit();
       });
       palette.addEventListener("pointerdown", e => beginBlockPointerDrag(e, "palette"));
     }
@@ -3631,6 +3267,7 @@ const StudioEditor = (function () {
       const mod = e.ctrlKey || e.metaKey;
       if (!typing && mod) {
         const k = String(e.key || "").toLowerCase();
+        if (k === "z" || k === "y") { e.preventDefault(); e.stopPropagation(); if (k === "y" || e.shiftKey) redo(); else undo(); return; }
         if (k === "c" && selectedBlock) { e.preventDefault(); e.stopPropagation(); copyBlockSelection(false); return; }
         if (k === "x" && selectedBlock) { e.preventDefault(); e.stopPropagation(); copyBlockSelection(true); return; }
         if (k === "v") { e.preventDefault(); e.stopPropagation(); pasteBlockSelection(); return; }
@@ -3662,6 +3299,8 @@ const StudioEditor = (function () {
 
   function renderProps() {
     const box = $("stProps");
+    if(objectSelection.size>1){const g=InstanceTree.read(game.map),entries=[...objectSelection].map(id=>g.entries.get(id)).filter(Boolean);if(!entries.every(e=>e.kind==="part")){const types=[...new Set(entries.map(InstanceTree.classOf))];box.innerHTML='<div class="rsPropGroup">'+entries.length+' objects selected</div><div class="rsPropRow"><span class="rsPropLabel">Class</span><span class="rsPropVal">'+esc(types.length===1?types[0]:"Mixed")+'</span></div>';return;}}
+
     if (selPrompt) {
       const pr = selPrompt;
       box.innerHTML =
@@ -3762,7 +3401,7 @@ const StudioEditor = (function () {
 
   function onPropInput(e) {
     const input = e.target;
-    if (input.dataset && (input.dataset.gp || input.dataset.gpvec || input.dataset.gpudim || input.dataset.gpanchor)) { onGuiProp(input); return; }
+    if (input.dataset && (input.dataset.gp || input.dataset.gpvec || input.dataset.gpudim || input.dataset.gpanchor || input.dataset.jointFrame)) { onGuiProp(input); return; }
     if (selLight && input.dataset && input.dataset.lprop) {
       const key = input.dataset.lprop;
       if (key === "enabled" || key === "shadows") selLight[key] = !!input.checked;
@@ -4238,6 +3877,7 @@ const StudioEditor = (function () {
       if (e.key === "F2" && selPrompt) { e.preventDefault(); renamePrompt(selPrompt); return; }
       if (e.ctrlKey || e.metaKey) {                       // Edit menu shortcuts
         const k = e.key.toLowerCase();
+        if (k === "a") {e.preventDefault();const ids=[...$("stTree").querySelectorAll("[data-object]")].map(el=>el.dataset.object);setObjectSelection(ids,ids.at(-1));return;}
         if (k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
         if (k === "y") { e.preventDefault(); redo(); return; }
         if (k === "x") { e.preventDefault(); cutSelected(); return; }
@@ -4246,7 +3886,7 @@ const StudioEditor = (function () {
         if (k === "d") { e.preventDefault(); duplicateSelected(); return; }
       }
       if (e.key === "F5") { e.preventDefault(); startPlay(e.shiftKey); return; }
-      if ((e.key === "Delete" || e.key === "Backspace") && (selected || selGui || selContainer || selPrompt)) { e.preventDefault(); deleteSelected(); return; }
+      if ((e.key === "Delete" || e.key === "Backspace") && (objectSelection.size || selected || selGui || selContainer || selPrompt)) { e.preventDefault(); deleteSelected(); return; }
       const k = e.key.toLowerCase();
       if (["w", "a", "s", "d", "q", "e", " ", "shift", "control"].includes(k)) e.preventDefault();
       keys.add(k);
@@ -4278,6 +3918,7 @@ const StudioEditor = (function () {
     const dt = Math.min(0.05, clock.getDelta());
     step(dt);
     updateGizmo();
+    window.StudioTeamMarkers?.tick(dt);
     renderer.render(scene, camera);
     if (axisGroup) axisGroup.quaternion.copy(camera.quaternion).invert();
     axisRenderer.render(axisScene, axisCamera);
@@ -4568,10 +4209,11 @@ const StudioEditor = (function () {
         const kind = ins.dataset.insert;
         let target = null;
         if (kind === "service:workspace") target = { kind: "workspace" };
+        else if (kind.startsWith("instance:")) target = { kind: "instance", id: kind.slice(9) };
         else if (kind === "service:replicatedStorage") target = { kind: "replicatedStorage" };
         else if (kind === "service:starterGui") target = { kind: "starterGui" };
         else if (kind.indexOf("gui:") === 0) {
-          const hit = guiFind(kind.slice(4), GUI_ROOTS());
+          const hit = findAnyNode(kind.slice(4));
           if (hit) target = { kind: "gui", node: hit.node };
         }
         else if (kind.indexOf("part:") === 0) {
@@ -4585,6 +4227,8 @@ const StudioEditor = (function () {
         if (target) openInsertMenu(ins, target);
         return;
       }
+      const objectRow=e.target.closest("[data-object]");
+      if(objectRow){clickObject(objectRow.dataset.object,{additive:e.ctrlKey||e.metaKey,range:e.shiftKey});return;}
       const part = e.target.closest("[data-part]");
       if (part) { selectPart(part.dataset.part, { additive: e.ctrlKey || e.metaKey, range: e.shiftKey }); return; }
       const prompt = e.target.closest("[data-prompt]");
@@ -4603,7 +4247,9 @@ const StudioEditor = (function () {
       const guiRow = e.target.closest("[data-gui]");
       const partRow = e.target.closest("[data-part]");
       const contRow = e.target.closest("[data-container]");
-      if (guiRow) {
+      const specialRow=e.target.closest("[data-light],[data-prompt]");
+      if(specialRow){treeDrag={kind:specialRow.dataset.light?"light":"prompt",id:specialRow.dataset.light||specialRow.dataset.prompt};}
+      else if (guiRow) {
         const hit = findAnyNode(guiRow.dataset.gui);
         if (!hit) return;
         treeDrag = { kind: "gui", id: hit.node.id };
@@ -4617,15 +4263,16 @@ const StudioEditor = (function () {
       } else if (contRow) {
         treeDrag = { kind: "container", id: contRow.dataset.container };
       } else return;
+      const draggedRow=e.target.closest("[data-object]");if(draggedRow&&objectSelection.has(draggedRow.dataset.object)&&objectSelection.size>1)treeDrag={kind:"instances",ids:selectedInstanceIds()};
       try { e.dataTransfer.setData("text/plain", JSON.stringify({ tree: 1, kind: treeDrag.kind, id: treeDrag.id, ids: treeDrag.ids })); } catch (_) {}
       e.dataTransfer.effectAllowed = "move";
-      (guiRow || partRow || contRow).classList.add("dragging");
+      (guiRow || partRow || contRow || specialRow).classList.add("dragging");
       document.body.classList.add("treeDragging");
     });
     treeBox.addEventListener("dragend", endTreeDrag);
     treeBox.addEventListener("dragover", e => {
       if (!treeDrag) return;
-      const row = e.target.closest("[data-gui], [data-part], [data-container], [data-service]");
+      const row = e.target.closest("[data-gui], [data-part], [data-container], [data-light], [data-prompt], [data-service]");
       if (!row) return;
       const target = treeDropTarget(row);
       if (!canDropDrag(treeDrag, target)) return;
@@ -4640,7 +4287,7 @@ const StudioEditor = (function () {
     });
     treeBox.addEventListener("drop", e => {
       if (!treeDrag) return;
-      const row = e.target.closest("[data-gui], [data-part], [data-container], [data-service]");
+      const row = e.target.closest("[data-gui], [data-part], [data-container], [data-light], [data-prompt], [data-service]");
       const target = treeDropTarget(row);
       if (canDropDrag(treeDrag, target)) {
         e.preventDefault();
@@ -4657,23 +4304,24 @@ const StudioEditor = (function () {
       if (!row) return;
       e.preventDefault();
       let target;
+      const preserve=objectSelection.has(row.dataset.object);
       if (row.dataset.gui) {
-        selectGui(row.dataset.gui);
+        if(!preserve)selectGui(row.dataset.gui);
         const hit = findAnyNode(row.dataset.gui);
         if (!hit) return;
         target = { kind: "gui", node: hit.node };
       } else if (row.dataset.part) {
-        selectPart(row.dataset.part);
-        target = { kind: "part", part: selected, el: row };
+        if(!preserve)selectPart(row.dataset.part);
+        target = { kind: "part", part:parts.find(p=>p.key===row.dataset.part), el: row };
       } else if (row.dataset.prompt) {
-        selectPrompt(row.dataset.prompt);
-        target = { kind: "prompt", node: selPrompt, el: row };
+        if(!preserve)selectPrompt(row.dataset.prompt);
+        target = { kind: "prompt", node:promptById(row.dataset.prompt), el: row };
       } else if (row.dataset.light) {
-        selectLight(row.dataset.light);
-        target = { kind: "light", node: selLight, el: row };
+        if(!preserve)selectLight(row.dataset.light);
+        target = { kind: "light", node:lightById(row.dataset.light), el: row };
       } else if (row.dataset.container) {
-        selectContainer(row.dataset.container);
-        target = { kind: "container", node: selContainer, el: row };
+        if(!preserve)selectContainer(row.dataset.container);
+        target = { kind: "container", node:containerById(row.dataset.container), el: row };
       } else {
         selectService(row.dataset.service);
         target = { kind: "service", key: row.dataset.service };
@@ -4747,7 +4395,10 @@ const StudioEditor = (function () {
       if (open && selGui && isScript(selGui)) openScriptEditor(selGui);
     });
 
-    $("stName").addEventListener("input", markDirty);
+    $("stName").addEventListener("input", () => {
+      if (game) game.name = studioCleanName($("stName").value) || game.name;
+      markDirty();
+    });
     $("stName").addEventListener("keydown", e => {
       if (e.key === "Enter") { e.target.blur(); save(); }
     });
@@ -4763,7 +4414,7 @@ const StudioEditor = (function () {
     if (stop) stop.disabled = !playing;
   }
 
-  function startPlay(here) {
+  function startPlay(here, teamTest) {
     if (!running || playing || !game) return;
     if (typeof StudioPlay === "undefined") return;
     onGuiDragEnd({ type: "pointercancel" });
@@ -4795,9 +4446,10 @@ const StudioEditor = (function () {
 
     const ok = StudioPlay.start({
       viewport: $("stViewport"),
-      map: game.map,
+      map: teamTest ? teamTest.map : game.map,
       name: game.name,
-      gameId: (game.publish && game.publish.id) || publishId(game.id),
+      gameId: teamTest?.gameId || window.StudioTeam?.gameId() || (game.publish && game.publish.id) || publishId(game.id),
+      teamTest: teamTest ? { id: teamTest.id, teamId: teamTest.teamId } : null,
       spawnHere: !!here,
       spawn,
       onStop: () => stopPlay(),
@@ -4848,6 +4500,9 @@ const StudioEditor = (function () {
 
   function publish() {
     if (!game) return;
+    if (window.StudioTeam && !StudioTeam.canPublish()) {
+      StudioUI.dialog({ title: "Publish", body: "Only the game owner can publish this project." }); return;
+    }
     const sb = typeof StudioAuth !== "undefined" && StudioAuth.client ? StudioAuth.client() : null;
     const user = typeof StudioAuth !== "undefined" && StudioAuth.user ? StudioAuth.user() : null;
     if (!sb || !user) {
@@ -4882,6 +4537,7 @@ const StudioEditor = (function () {
     const maxPlayers = clamp(parseInt($("stPubMax").value, 10) || 12, 1, 100);
     if (msg) { msg.className = "rsAbout"; msg.textContent = "Publishing…"; }
     try {
+      if (window.StudioTeam?.isActive()) await StudioTeam.flush();
       const sb = StudioAuth.client();
       if (!sb) throw new Error("not signed in");
       for (const p of parts) writeRow(p);
@@ -4908,7 +4564,12 @@ const StudioEditor = (function () {
       game.publish = { id, name, description, maxPlayers, at: Date.now() };
       Object.assign(game, { name, description, max_players: maxPlayers, metadataDirty: { name, description, max_players: maxPlayers } });
       $("stName").value = name;
-      studioUpsert(game);
+      if (window.StudioTeam?.isActive()) {
+        const details = await sb.rpc("update_studio_game_details", { p_id: id, p_name: name, p_owner_name: owner,
+          p_description: description, p_max_players: maxPlayers, p_icon: game.icon || game.thumb || null });
+        if (details.error) throw details.error;
+        StudioTeam.noteChange(); await StudioTeam.flush();
+      } else studioUpsert(game);
       paintStatus(dirty ? "dirty" : "saved");
       if (msg) {
         msg.textContent = basicOnly
@@ -4950,9 +4611,10 @@ const StudioEditor = (function () {
 
   function applyRemoteGame(payload) {
     if (!game || !payload || !payload.map) return;
-    const selIndex = selectedParts.map(p => parts.indexOf(p)).filter(i => i >= 0);
-    const scriptId = scriptEdit ? scriptEdit.id : null;
-    const oldBlocks = scriptEdit ? JSON.stringify(scriptEdit.blocks || []) : "";
+    const selectedObjects=[...objectSelection];
+    const selIds = selectedParts.map(p => p.row[16]);
+    const guiId = selGui?.id, containerId = selContainer?.id, promptId = selPrompt?.id, lightId = selLight?.id;
+    const openScript = scriptEditorState();
     remoteApplying = true;
     try {
       game.map = payload.map;
@@ -4962,27 +4624,29 @@ const StudioEditor = (function () {
         document.title = game.name + " - Triancle Studio";
       }
       buildWorld(game.map);
+      selGui = guiId ? findAnyNode(guiId)?.node || null : null;
+      selContainer = containerId ? containerById(containerId) : null;
+      selPrompt = promptId ? promptById(promptId) : null;
+      selLight = lightId ? lightById(lightId) : null;
       renderGui();
-      const restore = selIndex.map(i => parts[i]).filter(Boolean);
+      const restore = selIds.map(id => parts.find(p => p.row[16] === id)).filter(Boolean);
       if (restore.length) setPartSelection(restore, restore[0]);
-      if (scriptId) {
-        const hit = findAnyNode(scriptId);
-        if (hit && isScript(hit.node)) {
-          scriptEdit = hit.node;
-          if (JSON.stringify(hit.node.blocks || []) !== oldBlocks) { selectedBlock = null; renderBlocks(); }
-        } else closeScriptEditor();
-      }
+      restoreScriptEditor(openScript);
+      if(selectedObjects.length)setObjectSelection(selectedObjects,selectedObjects.at(-1));
       renderTree(); renderProps(); updateGizmo();
       dirty = true;
       paintStatus("team");
-      resetHistory();
+      if (!window.StudioTeam?.isActive()) resetHistory();
     } finally { remoteApplying = false; }
   }
 
   function save(quiet) {
     if (!game) return;
     if (window.StudioTeam && StudioTeam.shouldBlockSave && StudioTeam.shouldBlockSave()) {
-      dirty = false; paintStatus("team"); return;
+      game.name = studioCleanName($("stName").value) || game.name;
+      for (const p of parts) writeRow(p);
+      StudioTeam.noteChange(); StudioTeam.flush().catch(() => {});
+      paintStatus("team"); return;
     }
     const clean = studioCleanName($("stName").value) || game.name || "Untitled game";
     $("stName").value = clean;
@@ -5019,6 +4683,7 @@ const StudioEditor = (function () {
     $("stEditor").classList.remove("isPlaying");
     paintPlayState();
     running = true;
+    window.StudioTeamMarkers?.attach(scene, camera);
     setTool("select");
     setRibbonTab("home");
     closeMenus();
@@ -5031,6 +4696,7 @@ const StudioEditor = (function () {
     clearInterval(autoSave);
     autoSave = setInterval(() => { if (playing) return; if (running && dirty) save(true); }, 15000);
     if (window.StudioPlugins && StudioPlugins.onGameOpen) { try { StudioPlugins.onGameOpen(g); } catch (_) {} }
+    if (window.StudioTeam?.onEditorOpen) StudioTeam.onEditorOpen(g);
   }
 
   window.addEventListener("studio-games-changed", event => {
@@ -5261,19 +4927,13 @@ const StudioEditor = (function () {
     markDirty();
     return true;
   }
-  function pluginDuplicatePart(name, dx, dy, dz) {
-    const part = pluginPartByName(name);
-    if (!part || !game || playing) return "";
-    const copy = duplicatePartRow(part.row);
-    const offset = [pluginNumber(dx, 0), pluginNumber(dy, 0), pluginNumber(dz, 0)];
-    copy.pos.set(part.pos.x + offset[0], part.pos.y + offset[1], part.pos.z + offset[2]);
-    copy.mesh.position.copy(copy.pos);
-    writeRow(copy);
-    renderTree();
-    renderProps();
-    markDirty();
-    return copy.name;
+  function pluginDuplicatePart(name,dx,dy,dz) {
+    const part=pluginPartByName(name);if(!part||!game||playing)return "";
+    structuralCommit();const g=InstanceTree.read(game.map),id=InstanceTree.paste(game.map,InstanceTree.capture(game.map,part.row[16]),g.entries.get(part.row[16]).parent);
+    const copy=InstanceTree.read(game.map).entries.get(id).data;copy[3]=part.pos.x+pluginNumber(dx,0);copy[4]=part.pos.y+pluginNumber(dy,0);copy[5]=part.pos.z+pluginNumber(dz,0);
+    buildWorld(game.map);renderTree();renderGui();renderProps();markDirty();structuralCommit();return copy[13];
   }
+
   function pluginRotatePart(name, x, y, z) {
     const part = pluginPartByName(name);
     if (!part || playing) return false;
@@ -5289,19 +4949,21 @@ const StudioEditor = (function () {
     markDirty();
     return true;
   }
-  function pluginAddFolder(name) {
-    if (!game || playing) return "";
-    ensureContainers();
-    const base = pluginCleanName(name, "Folder", 40);
-    const siblings = ensureContainers().filter(c => !c.parent);
-    const unique = pluginUniqueName(base, siblings);
-    const folder = { id: "c" + (++containerSeq) + Math.random().toString(36).slice(2, 5), name: unique, class: "Folder", parent: "" };
-    ensureContainers().push(folder);
-    expanded[folder.id] = true;
-    renderTree();
-    markDirty();
-    return folder.id;
+  function pluginAddObject(cls, name, parentName) {
+    if(!game||playing)return "";const g=InstanceTree.read(game.map),parent=parentName?g.resolve(parentName):"workspace";
+    if(!parent)return "";const item=insertablesFor().find(x=>x.cls===cls||x.label===cls);if(!item&&cls!=="Part")return "";
+    const id=insertInstance(parent,item?.shape!=null?"Part":item?.cls||cls,item?.shape),entry=InstanceTree.read(game.map).entries.get(id);
+    if(name){const siblings=(InstanceTree.read(game.map).children.get(parent)||[]).filter(e=>e.id!==id).map(e=>({name:InstanceTree.name(e)}));const chosen=pluginUniqueName(pluginCleanName(name,cls,40),siblings);
+      if(entry.kind==="part"){entry.data[13]=chosen;const p=parts.find(p=>p.row===entry.data);if(p)p.name=chosen;}else entry.data.name=chosen;}
+    renderTree();renderGui();markDirty();return id;
   }
+  function pluginSetParent(child,parentName) {
+    if(!game||playing)return false;const g=InstanceTree.read(game.map),id=g.resolve(child),parent=parentName?g.resolve(parentName):"workspace";
+    if(!id||!parent)return false;structuralCommit();if(!InstanceTree.reparent(game.map,id,parent))return false;
+    syncInstanceParents();expanded[parent]=true;refreshStudioLights();renderTree();renderGui();renderProps();markDirty();structuralCommit();return true;
+  }
+  function pluginAddFolder(name,parentName) { return pluginAddObject("Folder",name,parentName); }
+
   function pluginDeleteFolder(id) {
     const folder = containerById(id);
     if (!folder || playing) return false;
@@ -5311,48 +4973,21 @@ const StudioEditor = (function () {
     markDirty();
     return true;
   }
-  function pluginSetPartParent(name, folderId) {
-    const part = pluginPartByName(name);
-    if (!part || playing) return false;
-    if (folderId && !containerById(folderId)) return false;
-    part.parentId = folderId || "";
-    writeRow(part);
-    if (folderId) expanded[folderId] = true;
-    renderTree();
-    markDirty();
-    return true;
+  function pluginSetPartParent(name,parent) { return pluginSetParent(name,parent); }
+
+  function pluginAddLight(parentName, cls, color, brightness, range, face, angle) {
+    if(!game||playing)return "";const g=InstanceTree.read(game.map),parent=g.resolve(parentName);if(!parent)return "";
+    const type=LIGHT_CLASSES.find(c=>c.toLowerCase()===String(cls).toLowerCase())||"PointLight";
+    const id=insertInstance(parent,type),light=lightById(id),d=LIGHT_DEFAULTS[type];
+    Object.assign(light,{color:color||d.color,brightness:pluginNumber(brightness,d.brightness),range:pluginNumber(range,d.range),face:face||d.face,angle:pluginNumber(angle,d.angle)});
+    refreshStudioLights();renderTree();markDirty();return id;
   }
-  function pluginAddLight(partName, cls, color, brightness, range, face, angle) {
-    const part = pluginPartByName(partName);
-    if (!part || playing) return "";
-    const type = LIGHT_CLASSES.find(c => c.toLowerCase() === String(cls || "").toLowerCase()) || "PointLight";
-    const d = LIGHT_DEFAULTS[type];
-    const faceValue = LIGHT_FACES.find(f => f.toLowerCase() === String(face || "").toLowerCase()) || d.face;
-    const list = ensureLights();
-    const base = type;
-    let name = base, n = 1;
-    while (list.some(l => l.part === part.name && l.name === name)) { n++; name = base + " " + n; }
-    const light = {
-      id: "lt" + (++lightSeq) + Math.random().toString(36).slice(2, 5),
-      name, class: type, part: part.name,
-      color: color || d.color,
-      brightness: pluginNumber(brightness, d.brightness),
-      range: pluginNumber(range, d.range),
-      face: faceValue,
-      angle: pluginNumber(angle, d.angle),
-      enabled: true, shadows: false,
-    };
-    list.push(light);
-    expanded[part.key] = true;
-    refreshStudioLights();
-    renderTree();
-    markDirty();
-    return light.id;
-  }
+
   function pluginSetLight(id, prop, value) {
     const light = lightById(id);
     if (!light || playing) return false;
     const key = String(prop == null ? "" : prop).toLowerCase();
+    if (key === "parent") return pluginSetParent(id,value);
     if (key === "name") light.name = pluginCleanName(value, light.name, 40);
     else if (key === "color") light.color = String(value || "#ffffff");
     else if (key === "brightness") light.brightness = Math.max(0, Math.min(50, pluginNumber(value, light.brightness)));
@@ -5368,40 +5003,20 @@ const StudioEditor = (function () {
     markDirty();
     return true;
   }
-  function pluginRemoveLight(id) {
-    const list = ensureLights();
-    const light = list.find(l => l.id === id);
-    if (!light || playing) return false;
-    list.splice(list.indexOf(light), 1);
-    refreshStudioLights();
-    renderTree();
-    markDirty();
-    return true;
+  function pluginRemoveLight(id) { if(!lightById(id)||playing)return false;removeInstances([id]);return true; }
+
+  function pluginAddPrompt(parentName, actionText, objectText, hold, distance, key) {
+    if(!game||playing)return "";const g=InstanceTree.read(game.map),parent=g.resolve(parentName);if(!parent)return "";
+    const id=insertInstance(parent,"ProximityPrompt"),prompt=promptById(id);
+    Object.assign(prompt,{actionText:String(actionText||"Use"),objectText:String(objectText||""),holdDuration:Math.max(0,pluginNumber(hold,0)),maxActivationDistance:Math.max(1,pluginNumber(distance,10)),keyboardKey:String(key||"E").slice(0,1).toUpperCase()});
+    renderTree();markDirty();return id;
   }
-  function pluginAddPrompt(partName, actionText, objectText, hold, distance, key) {
-    const part = pluginPartByName(partName);
-    if (!part || playing) return "";
-    const list = ensurePrompts();
-    let name = "ProximityPrompt", n = 1;
-    while (list.some(pr => pr.name === name)) { n++; name = "ProximityPrompt " + n; }
-    const prompt = {
-      id: "pr" + (++promptSeq) + Math.random().toString(36).slice(2, 5),
-      name, part: part.name,
-      actionText: String(actionText || "Use"), objectText: String(objectText || part.name),
-      holdDuration: Math.max(0, Math.min(30, pluginNumber(hold, 0))),
-      maxActivationDistance: Math.max(1, Math.min(500, pluginNumber(distance, 10))),
-      enabled: true, keyboardKey: String(key || "E").slice(0, 1).toUpperCase(),
-    };
-    list.push(prompt);
-    expanded[part.key] = true;
-    renderTree();
-    markDirty();
-    return prompt.id;
-  }
+
   function pluginSetPrompt(id, prop, value) {
     const prompt = promptById(id);
     if (!prompt || playing) return false;
     const key = String(prop == null ? "" : prop).toLowerCase();
+    if (key === "parent") return pluginSetParent(id,value);
     if (key === "actiontext") prompt.actionText = String(value == null ? "" : value).slice(0, 80);
     else if (key === "objecttext") prompt.objectText = String(value == null ? "" : value).slice(0, 80);
     else if (key === "holdduration") prompt.holdDuration = Math.max(0, Math.min(30, pluginNumber(value, prompt.holdDuration)));
@@ -5415,46 +5030,27 @@ const StudioEditor = (function () {
     markDirty();
     return true;
   }
-  function pluginRemovePrompt(id) {
-    const list = ensurePrompts();
-    const prompt = list.find(pr => pr.id === id);
-    if (!prompt || playing) return false;
-    list.splice(list.indexOf(prompt), 1);
-    renderTree();
-    markDirty();
-    return true;
-  }
-  function pluginGuiHit(name) {
-    const wanted = String(name == null ? "" : name).toLowerCase();
-    if (!wanted || !game) return null;
-    let hit = null;
-    (function walk(list, parent) {
-      for (const node of list || []) {
-        if (hit) return;
-        if (node.class === "Script" || node.class === "LocalScript") continue;
-        if (String(node.name || "").toLowerCase() === wanted) { hit = { node, parent: parent || null }; return; }
-        walk(node.children, node);
-      }
-    })(game.map.gui, null);
-    return hit;
-  }
+  function pluginRemovePrompt(id) { if(!promptById(id)||playing)return false;removeInstances([id]);return true; }
+
+
+
   function pluginGuiByName(name) {
-    const hit = pluginGuiHit(name);
-    return hit ? hit.node : null;
+    const g=InstanceTree.read(game?.map||{}),id=g.resolve(name),e=g.entries.get(id);return e?.kind==="node"||e?.kind==="container"?e.data:null;
   }
+
   function pluginGuiClass(name) {
     const node = pluginGuiByName(name);
     return node ? node.class : "";
   }
   function pluginGuiParent(name) {
-    const hit = pluginGuiHit(name);
-    return hit ? (hit.parent ? hit.parent.name : "StarterGUI") : "";
+    const g=InstanceTree.read(game.map),e=g.entries.get(g.resolve(name));return e?(g.entries.has(e.parent)?InstanceTree.name(g.entries.get(e.parent)):e.parent==="starterGui"?"StarterGUI":e.parent==="workspace"?"Workspace":"ReplicatedStorage"):"";
   }
+
   function pluginGuiExists(name) { return !!pluginGuiByName(name); }
   function pluginSelectGui(name) {
     const node = pluginGuiByName(name);
     if (!node) return false;
-    selectGui(node.id);
+    selectInstance(node.id);
     return true;
   }
   function pluginSelectedGui() {
@@ -5462,40 +5058,30 @@ const StudioEditor = (function () {
   }
   function pluginAddGui(cls, name, parentName) {
     if (!game || playing) return "";
-    const allowed = ["ScreenGui", "Frame", "ScrollingFrame", "TextLabel", "TextButton", "TextBox", "ImageLabel", "ImageButton", "Folder"].concat(UI_MODIFIERS);
-    if (!allowed.includes(cls)) return "";
-    let parent = null;
-    if (cls !== "ScreenGui") {
-      if (parentName) {
-        parent = pluginGuiByName(parentName);
-        if (!parent) return "";
-      } else {
-        parent = (game.map.gui || []).find(n => n.class === "ScreenGui") || null;
-        if (!parent) {
-          parent = newGuiNode("ScreenGui", game.map.gui);
-          parent.name = pluginUniqueName("PluginUI", game.map.gui);
-          game.map.gui.push(parent);
-        }
-      }
-      const containers = ["ScreenGui", "Frame", "ScrollingFrame", "Folder"];
-      const parents = UI_MODIFIERS.includes(cls) ? containers.concat(["TextLabel", "TextButton", "TextBox", "ImageLabel", "ImageButton"]) : containers;
-      if (!parent || !parents.includes(parent.class)) return "";
+    const item=insertablesFor().find(x=>x.cls===cls||x.label===cls); if(!item&&cls!=="Part")return "";
+    let g=InstanceTree.read(game.map),parent=parentName?g.resolve(parentName):null;
+    if(parentName&&!parent)return "";
+    if(!parent&&cls!=="ScreenGui"){
+      parent=[...g.entries.values()].find(e=>InstanceTree.classOf(e)==="ScreenGui")?.id;
+      if(!parent){parent=insertInstance("starterGui","ScreenGui");g=InstanceTree.read(game.map);}
     }
-    const list = cls === "ScreenGui" ? game.map.gui : (parent.children || (parent.children = []));
-    const node = newGuiNode(cls, list);
-    if (name) node.name = pluginUniqueName(pluginCleanName(name, node.name, 40), list);
-    list.push(node);
-    if (parent) expanded[parent.id] = true;
-    renderTree();
-    renderGui();
-    markDirty();
-    return node.name;
+    parent=parent||"starterGui";
+    const id=insertInstance(parent,item?.shape!=null?"Part":item?.cls||cls,item?.shape),entry=InstanceTree.read(game.map).entries.get(id);
+    if(name){const siblings=(InstanceTree.read(game.map).children.get(parent)||[]).filter(e=>e.id!==id).map(e=>({name:InstanceTree.name(e)}));const chosen=pluginUniqueName(pluginCleanName(name,cls,40),siblings);if(entry.kind==="part"){entry.data[13]=chosen;const p=parts.find(p=>p.row===entry.data);if(p)p.name=chosen;}else entry.data.name=chosen;}
+    renderTree();renderGui();markDirty();return InstanceTree.name(entry);
   }
+
   function pluginGuiSetProp(node, prop, raw) {
     if (!node || !node.props) return false;
     const key = String(prop == null ? "" : prop);
     const low = key.toLowerCase();
     const p = node.props;
+    if(JointObjects.classes.includes(node.class)) {
+      if(low==="name"){node.name=String(raw).slice(0,40)||node.class;return true;}
+      const actual=Object.keys(p).find(k=>k.toLowerCase()===low)||key;
+      const value=["c0","c1","transform"].includes(low)?(Array.isArray(raw)?raw:String(raw).split(/[,\s]+/).filter(Boolean).map(Number)):raw;
+      return JointObjects.setProperty(game.map,node,actual,value);
+    }
     const actual = Object.keys(p).find(k => k.toLowerCase() === low) || key;
     const bool = !/^(false|0|no|off|)$/i.test(String(raw));
     if (["position", "size", "canvassize", "canvasposition"].includes(low)) {
@@ -5528,7 +5114,9 @@ const StudioEditor = (function () {
   }
   function pluginSetGui(name, prop, value) {
     const node = pluginGuiByName(name);
-    if (!node || !node.props || playing) return false;
+    if (!node || playing) return false;
+    if (String(prop).toLowerCase() === "parent") return pluginSetParent(node.id,value);
+    if (!node.props) return false;
     if (!pluginGuiSetProp(node, prop, value)) return false;
     renderGui();
     renderTree();
@@ -5546,7 +5134,7 @@ const StudioEditor = (function () {
     if (low === "name") return node.name;
     if (!node.props) return "";
     const value = node.props[key];
-    if (Array.isArray(value)) return low === "anchorpoint" ? value.slice(0, 2).join(", ") : fmtUdim(value);
+    if (Array.isArray(value)) return JointObjects.classes.includes(node.class)?value.join(", "):low === "anchorpoint" ? value.slice(0, 2).join(", ") : fmtUdim(value);
     return value == null ? "" : value;
   }
   function pluginDeleteGui(name) {
@@ -5555,66 +5143,25 @@ const StudioEditor = (function () {
     removeGui(node);
     return true;
   }
-  function pluginGuiNames() {
-    const out = [];
-    (function walk(list) {
-      for (const node of list || []) {
-        if (node.class !== "Script" && node.class !== "LocalScript") out.push(node.name);
-        walk(node.children);
-      }
-    })(game && game.map ? game.map.gui : []);
-    return out;
-  }
+  function pluginGuiNames() { return [...InstanceTree.read(game?.map||{}).entries.values()].filter(e=>e.kind==="container"||e.kind==="node"&&!isScript(e.data)).map(InstanceTree.name); }
+
   function pluginScriptFind(name) {
-    const wanted = String(name == null ? "" : name).toLowerCase();
-    if (!wanted || !game) return null;
-    let hit = null;
-    (function walk(list, parent) {
-      for (let i = 0; i < (list || []).length; i++) {
-        const node = list[i];
-        if (hit) return;
-        if ((node.class === "Script" || node.class === "LocalScript") && String(node.name || "").toLowerCase() === wanted) {
-          hit = { node, list, parent, index: i };
-          return;
-        }
-        walk(node.children, node);
-      }
-    })(game.map.gui, null);
-    if (hit) return hit;
-    for (const key of ["workspaceScripts", "replicatedStorage"]) {
-      const list = game.map[key] || [];
-      const index = list.findIndex(n => (n.class === "Script" || n.class === "LocalScript") && String(n.name || "").toLowerCase() === wanted);
-      if (index >= 0) return { node: list[index], list, parent: null, index, key };
-    }
-    return null;
+    const node=InstanceTree.nodes(game?.map||{}).find(n=>isScript(n)&&n.name.toLowerCase()===String(name||"").toLowerCase());return node?findAnyNode(node.id):null;
   }
+
   function pluginAddScript(cls, name, parentName, code) {
     if (!game || playing) return "";
-    cls = cls === "LocalScript" ? "LocalScript" : "Script";
-    let list = game.map.replicatedStorage, parentGui = null, parentPart = "";
-    const wanted = String(parentName || "").toLowerCase();
-    const part = wanted ? parts.find(p => p.name.toLowerCase() === wanted) : null;
-    const gui = wanted ? pluginGuiByName(parentName) : null;
-    if (part) { list = game.map.workspaceScripts; parentPart = part.name; }
-    else if (gui) { list = gui.children || (gui.children = []); parentGui = gui; }
-    else if (wanted === "workspace") list = game.map.workspaceScripts;
-    else if (wanted === "replicatedstorage") list = game.map.replicatedStorage;
-    const node = newGuiNode(cls, list);
-    node.name = pluginUniqueName(pluginCleanName(name, cls, 40), list);
-    node.mode = "code";
-    node.code = String(code == null ? "" : code);
-    node.blocks = [];
-    if (parentPart) node.parentPart = parentPart;
-    list.push(node);
-    if (parentGui) expanded[parentGui.id] = true;
-    renderTree();
-    markDirty();
-    return node.name;
+    const g=InstanceTree.read(game.map),parent=parentName?g.resolve(parentName):"replicatedStorage";if(!parent)return "";
+    const id=insertInstance(parent,cls==="LocalScript"?"LocalScript":"Script"),node=InstanceTree.read(game.map).entries.get(id).data;
+    node.name=pluginUniqueName(pluginCleanName(name,cls,40),(InstanceTree.read(game.map).children.get(parent)||[]).filter(e=>e.id!==id).map(e=>({name:InstanceTree.name(e)})));
+    node.code=String(code??"");node.mode="code";renderTree();markDirty();return node.name;
   }
+
   function pluginSetScript(name, prop, value) {
     const hit = pluginScriptFind(name);
     if (!hit || playing) return false;
     const key = String(prop == null ? "" : prop).toLowerCase();
+    if (key === "parent") return pluginSetParent(hit.node.id,value);
     if (key === "code") { hit.node.code = String(value == null ? "" : value); hit.node.mode = "code"; }
     else if (key === "mode") { hit.node.mode = String(value).toLowerCase() === "blocks" ? "blocks" : "code"; }
     else if (key === "name") {
@@ -5632,11 +5179,7 @@ const StudioEditor = (function () {
     if (!hit || playing) return false;
     if (scriptEdit === hit.node) closeScriptEditor();
     if (selGui === hit.node) selGui = null;
-    hit.list.splice(hit.index, 1);
-    renderTree();
-    renderGui();
-    renderProps();
-    markDirty();
+    removeInstances([hit.node.id]);
     return true;
   }
 
@@ -5647,11 +5190,15 @@ const StudioEditor = (function () {
     applyRemoteGame,
     startPlay,
     stopPlay,
+    closeTeamScript: closeScriptEditor,
+    teamBusy: () => !!(drag || gizmoDrag || guiDrag || propertyGesture || blkDrag),
+    teamCamera: () => running && !playing ? { position:camera.position.toArray(), rotation:camera.quaternion.toArray() } : null,
     isPlaying: () => playing,
     onExit: null,
     isOpen: () => running,
     isDirty: () => dirty,
     get game() { return game; },
+    selection:()=>[...objectSelection],
     pluginAddPart,
     pluginSetPart,
     pluginGetPart,
@@ -5668,6 +5215,8 @@ const StudioEditor = (function () {
       return true;
     },
     pluginAddFolder,
+    pluginAddObject,
+    pluginSetParent,
     pluginDeleteFolder,
     pluginSetPartParent,
     pluginAddLight,

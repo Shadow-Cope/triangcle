@@ -1,17 +1,11 @@
-# Render Blueprint. Default = Static Site (right for Supabase multiplayer: no server needed).
+# Authoritative game scripts and Studio tests require the Rust web service.
 services:
   - type: web
     name: triangle
-    runtime: static
-    staticPublishPath: .
-    buildCommand: echo "no build step"
-
-# Want your own WebSocket relay instead of Supabase Realtime? Delete the block above, use this one,
-# and leave SUPABASE_URL / SUPABASE_ANON_KEY empty in js/core/config.js:
-#
-#  - type: web
-#    name: triangle
-#    runtime: rust
-#    buildCommand: cargo build --release --manifest-path rust/triancle-server/Cargo.toml
-#    startCommand: ./rust/triancle-server/target/release/triancle-server
-#    healthCheckPath: /healthz
+    runtime: rust
+    buildCommand: cargo build --release --manifest-path rust/triancle-server/Cargo.toml
+    startCommand: ./rust/triancle-server/target/release/triancle-server
+    healthCheckPath: /healthz
+    envVars:
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

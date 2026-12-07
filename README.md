@@ -22,7 +22,7 @@ js/
 assets/               logo, game images, face/badge images, stud textures, crosshair
 rust/
   triancle-core/      browser game logic compiled to WebAssembly
-  triancle-server/    supported static-file server + WebSocket relay
+  triancle-server/    static files + authoritative Luau game simulation
 server.js             legacy Node server fallback
 render.yaml           Render blueprint (static site by default)
 ```
@@ -68,13 +68,119 @@ available as a temporary fallback; it is no longer the default.
 
 ## Deploy
 
-- **GitHub**: push the folder as-is. GitHub Pages works from the repo root (`.nojekyll` is included).
-- **Render, Static Site** (recommended with Supabase): New > Static Site > connect the repo, build command
-  empty, publish directory `.` - or just use `render.yaml`.
-- **Render, Web Service** (own multiplayer server): use the commented Rust service in `render.yaml`. Leave
-  the Supabase fields empty in `config.js`, and either leave `SERVER_URL` empty (same host) or set it to
-  `wss://your-app.onrender.com`.
-- **Netlify** and similar: publish directory is the repo root, no build command.
+Deploy the Rust web service in `render.yaml` for published games and Studio playtests.
+Keep the Supabase URL and public anon key configured. Set `SUPABASE_SERVICE_ROLE_KEY`
+as a private server environment variable; it must never go in frontend config or Git.
+Run `supabase_server_runtime.sql` after the drafts and Team Create migrations.
+
+The migration moves published executable Script sources into a private schema and
+replaces player map downloads with sanitized maps. LocalScript source remains in
+player downloads. Existing maps are migrated and republishing updates the private
+source transactionally. Creators retain their private Studio drafts and can fetch
+published originals using `studio_runtime_source(p_game)`.
+
+`Script` (Code and Blocks) runs once per room in the native Rust/Luau sandbox.
+`LocalScript` runs on each client. Solo Studio previews use an authenticated private
+server room; team previews use the existing invitation-protected shared room.
+Published joins load the private source on the server and ignore client map/code.
+Static hosting can serve the site frontend with `TEAM_SERVER_URL` pointing to the
+Rust service. The legacy Node server does not execute server scripts.
+
+## Scene joints and selection
+
+Studio's Insert Object menu includes **WeldConstraint**, **Weld** and **Motor6D**.
+They are ordinary saved Explorer instances and can be parented, renamed, copied,
+duplicated, reparented and deleted. Properties provides Part0/Part1 pickers,
+Enabled/Active, and position/rotation controls for C0, C1 and Motor6D.Transform.
+Connections use permanent part IDs. Group copies remap connections to copied
+parts; deleting a referenced part clears its connection.
+
+A WeldConstraint captures the parts' relative pose. Weld and Motor6D use
+`Part0.CFrame * C0 * Transform * inverse(C1)` (Transform applies to Motor6D).
+Keep one root anchored for a fixed assembly, or unanchor all members to let the
+assembly fall. Two independently anchored endpoints remain fixed. The native
+server moves and collides connected parts as one assembly and replicates the
+result. Disabling/deleting a joint releases the connection. Studio previews
+connections while editing, and they survive saves and team synchronization.
+
+```lua
+local base = workspace:WaitForChild("Base")
+local door = workspace:WaitForChild("Door")
+door.Anchored = false
+local motor = Instance.new("Motor6D", base)
+motor.Name = "DoorMotor"
+motor.Part0 = base
+motor.Part1 = door
+motor.C0 = CFrame.new(0, 0, 3)
+motor.C1 = CFrame.new(0, 0, -2)
+game.every(.05, function()
+  motor.Transform = CFrame.Angles(0, math.sin(game.time()) * .7, 0)
+end)
+```
+
+`workspace` / `game.world()` exposes the saved scene. `Instance.new(class,parent)`
+supports Part, Folder, Model, WeldConstraint, Weld and Motor6D, including character
+parents. It defaults to Workspace when no parent is supplied. Find/child methods,
+Parent, Name, Destroy and joint properties work on these instances. Server
+changes are authoritative; LocalScript changes remain local.
+
+The [gravity gun example](examples/gravity-gun/README.md) includes ready-to-paste
+server and client scripts. `game.onPointerDown(fn)` and `game.pointerRay()` read
+viewport clicks and aiming in LocalScripts. `part.Id` and `game.getObject(id)`
+provide stable scene references; server scripts can query connected parts with
+`game.getAssemblyParts(part)` and collision boxes with
+`game.raycast(origin,direction,distance,ignore,clearance)`.
+
+In the Explorer, **Ctrl/Cmd-click** toggles any object type, **Shift-click** selects
+a visible range, and **Ctrl/Cmd+A** selects visible objects. Mixed selections work
+with copy/cut/paste, duplication, deletion and drag-and-drop. Selected 3D parts
+share the transform gizmo. Right-clicking an already-selected row retains the
+selection.
+
+## Server scripting and character rigs
+
+The existing avatar meshes, proportions, clothing and walk animation are retained.
+Characters expose a Model, Humanoid, HumanoidRootPart, six body parts, and RootJoint,
+Neck, LeftShoulder, RightShoulder, LeftHip and RightHip Motor6Ds. Code can access
+`game.character(userId)`, `FindFirstChild`, `GetChildren`, `GetDescendants`, `IsA`,
+`Parent`, `Part0`, `Part1`, `C0`, `C1`, `Transform`, `Enabled`, part colour/size and
+Humanoid health/speed. Spaced limb/joint aliases are accepted. CFrame angles are
+radians; `game.jointTransform` and its Blocks equivalent use degrees.
+
+```lua
+-- Script: runs on Triancle's server for each spawned character.
+game.onCharacterAdded(function(character, userId)
+  local shoulder = character:FindFirstChild("Right Shoulder", true)
+  shoulder.Transform = CFrame.Angles(0, 0, math.rad(30))
+  local hat = game.createCharacterPart("MyHat", Vector3.new(1, .4, 1),
+    CFrame.new(0, 5.5, 0), userId)
+  game.createJoint("WeldConstraint", "HatWeld", character.Head, hat, userId)
+end)
+```
+
+`game.createJoint` supports Motor6D, Weld and WeldConstraint. A WeldConstraint
+captures the current relative pose. Server poses replicate to all players;
+LocalScript poses affect the local character only. Respawning rebuilds the rig.
+These are kinematic joints, with the current character collider preserved;
+force-based ragdolls, R15 retargeting and an animation timeline are future work.
+The reference is Roblox's [JointInstance](https://create.roblox.com/docs/reference/engine/classes/JointInstance)
+and [WeldConstraint](https://create.roblox.com/docs/reference/engine/classes/WeldConstraint) model.
+
+Use `game.onServerEvent(name, function(data, userId) ... end)` and client
+`game.fireServer(name, data)` for explicit requests. The server supplies the
+account ID, accepts only registered names, limits payloads to 8 KB, and rate-limits
+requests. Creator scripts must validate permissions, types, values and gameplay
+conditions before granting anything. `game.fireClient(userId,name,data)` sends a
+private reply; `game.fireAllClients(name,data)` broadcasts. Clients subscribe with
+`game.onClientEvent`. JSON-compatible payloads and `game.jsonEncode/jsonDecode`
+work in Code; Blocks provide text messages and event-field reads.
+
+`game.setPrivateVar/getPrivateVar` keeps values inside the room's server memory;
+`setVar/getVar` is replicated game state. Private variables are not durable storage.
+Client packets cannot set server health, world parts or rig properties. Server
+purchase events verify real database ownership; Studio purchases stay simulated.
+A player controls their own browser's rendering, so sensitive checks belong in
+server scripts. Do not put secrets in LocalScripts or replicated variables.
 
 ## Clothing UGC (Shirts / Pants)
 
@@ -164,7 +270,7 @@ The first version has:
     **Ctrl-click** parts to select several (or **Shift-click** for a range); the move/scale/rotate gizmo then works on
     the whole selection, and Delete / Ctrl+C / Ctrl+V act on all of them.
     In the Explorer you can **drag scripts and UI objects** between Workspace, ReplicatedStorage, StarterGUI, folders
-    and parts. Scripts run in the playtest and in published games - server scripts first, then local ones.
+    and parts. Scripts run in the native simulation; LocalScripts run on each client.
     **Home &gt; Open a Template &gt; Relay Ascent** is a finished showcase using all of it (obby, sequence puzzle,
     moving platform, pads, charge pips, timer, lifting door, help/reset buttons, trophy).
   - **UI objects**: insert Frame, **ScrollingFrame**, TextLabel, TextButton, **TextBox**, ImageLabel, ImageButton and Folder from a
@@ -178,11 +284,32 @@ The first version has:
     action/object text, hold duration, distance, key and enabled state.
   - **Community plugins**: the **Community** button opens a left dock beside the viewport. Browse published plugins, install or remove them, enable/disable installed plugins, and read or write 1–5 star reviews. To publish, write a normal **Script** in Code mode against the `studio.*` API, then right-click it in the Explorer and choose **Test plugin** / **Make plugin**. After the first publish, the menu item becomes **Publish plugin** and updates the store entry. Plugins can build their own draggable windows with labels, buttons, inputs, checkboxes, sliders, dropdowns and images; create, edit, rename, duplicate and delete parts, folders, lights, prompts, UI objects and scripts; and import images through the image picker. Plugin Scripts are skipped by the game runtime. Run `supabase_plugins.sql` once in Supabase to create the store tables and publish/rate/download functions.
   - **Quick UI**: Studio includes a bundled **Quick UI** plugin, installed once on first run and opened from the **Plugins** ribbon tab. It lists every UI object, creates new ones, edits Position/Size/AnchorPoint/rotation/colours/text/image/visibility, applies anchor presets, adds UI modifiers, imports images and deletes objects.
-  - **Team Create**: the **Team** button in the top-right starts a live session for the open game. Active sessions appear
-    automatically under **Open teams** for other signed-in Studio users; invite links still work for direct invites.
-    Guests join the same game, see everyone in the People list, and edits sync both
-    ways through Supabase Realtime; the host's copy is the one saved on disk. Last edit wins, so avoid changing the
-    same part at the same time.
+  - **Team Create**: **Team > Enable Team Create** saves a durable shared project. Access requires an owner invitation
+    or invite link; there is no public directory. Collaborators can reopen **Shared games** with the owner offline.
+    Server-ordered patches merge individual properties on stable object IDs; independent changes survive, and undo
+    only reverses the user's own unchanged properties. A local recovery queue retries edits after disconnects/reloads,
+    using idempotent batch IDs. Script editing leases cover both Code and Blocks. The owner manages collaborators
+    and publishing; removing a collaborator rotates the link. **Start/Join team test** uses a frozen snapshot and
+    private multiplayer room, with the original project ID for private gamepasses and simulated purchases.
+    Stopping/leaving one client does not disconnect others. Team tests use the Rust server's independent authenticated
+    simulation: sandboxed Luau and Blocks execute Script objects once; world parts, shared variables, player movement
+    and health are authoritative. LocalScripts and presentation stay client-side. Connections verify Supabase accounts,
+    team membership and the current test snapshot; event identities come from verified accounts. The simulation uses
+    bounding-box collisions, up to 2,000 parts / 64 scripts per room, and expires empty rooms after two minutes.
+    Run `npm start`; static hosting / the Node fallback alone cannot host team tests. Set `CFG.TEAM_SERVER_URL`
+    when the website and Rust service run on different hosts. Server Supabase settings default to the website config
+    and can be overridden with `SUPABASE_URL` / `SUPABASE_ANON_KEY` environment variables (no service key needed).
+    Run `supabase_team_create.sql` after drafts/gamepasses. Validate with `npm run test:team:db` and
+    `npm run test:team:browser` (two Edge contexts, actual PostgreSQL RPCs and Rust simulation, test Supabase HTTP
+    endpoints and an isolated Realtime relay for editor presence). Rust unit tests also cover server controls,
+    collisions, script execution limits and player identity across interleaved waiting coroutines.
+  - **Team projects and presence**: the separate **Team Create** tab contains owned and invited team projects;
+    normal game lists exclude them. Editor cameras appear to collaborators as smiling colored balls with axis
+    arrows and name tags. Presence markers never enter map data or edit history.
+  - **Scripting identity**: `game.userId()`, `game.userName()` and `game.isUser(id)` use permanent account UUIDs.
+    Copy IDs from the Studio account menu or collaborator rows. Blocks include user-ID conditions, ID lists and
+    assignment to variables. Server `game.onPlayerJoined` / its event block supplies authenticated actor context,
+    preserved across waits. Use LocalScripts for personal admin UI and server checks for privileged actions.
   - **Block search & building blocks**: the block palette has a search box. 64 new blocks cover maths and
     positions, UI values from variables, spawning rocks, debris, particles, falling parts and beams, explosions,
     water/lava parts, screen shake, flashes, fog/sky, pushing parts, damage zones and light objects. Combine them
@@ -213,6 +340,13 @@ The first version has:
     Each container saves its design canvas in the game data, so Studio, playtests and published games use the same
     layout, including resizing from Code or Blocks. `npm run test:ui-child-scaling:browser` checks resizing, nested
     content, old overflowing frames, scrolling, undo, save/reload and both runtime paths in Edge.
+  - **Unrestricted parenting**: every supported Explorer object has the same insert catalog and can own children,
+    including ScreenGuis, Scripts, controls, Folders, Models, parts, lights, prompts and modifiers. Drag/drop,
+    mixed subtree copying/deleting, undo and private/team saves use stable parent IDs. `js/core/instance-tree.js`
+    bridges the existing map arrays without requiring a database migration. UI rendering and script discovery
+    follow the logical hierarchy. Plugins expose `studio.addObject(class,name,parent)` and
+    `studio.setParent(object,parent)`; existing object APIs accept arbitrary parents. Validate with
+    `npm run test:parenting:browser`.
   - **Block editor**: select a block and **Copy / Cut / Paste / Duplicate** from the new toolbar, right-click or
     `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D`. Use the **↑ / ↓** buttons or `Alt+Up` / `Alt+Down` to move a block
     without dragging; dragging also auto-scrolls the stack when you reach the edge.
@@ -238,6 +372,8 @@ normal map format (with extra Studio-only values at the end for material/texture
 can publish straight into `custom_games`.
 
 `js/core/ui-scaling.js` shares child canvas sizing and transforms between the Studio and game UI renderers.
+`js/studio/team-model.js` normalizes parts, UI and scripts to stable entities and creates property patches;
+`supabase_team_create.sql` owns membership, merging, durable snapshots, retry receipts, script leases and test rooms.
 
 ## Database (Supabase) setup
 
@@ -257,6 +393,7 @@ The repo can build a brand-new Supabase project from scratch: run, in this order
 9. `supabase_studio_drafts.sql` - private account drafts, Studio/Create sync and gamepasses before publishing.
 10. `supabase_images.sql` - reusable uploaded images, permanent asset IDs and the `creator-images` storage bucket.
 11. `supabase_platform_fees.sql` - routes platform fees and sale taxes to the **Triancle** account. For an existing installation, run this before rerunning the updated image migration.
+12. `supabase_team_create.sql` - persistent invitation-only collaboration, property patches, script leases and shared test sessions.
 
 Then in **Authentication**: turn **Confirm email** off (the site signs up as
 `<username>@players.bounded.app`, so no confirmation mail can ever arrive), turn **Secure email change** off

@@ -292,6 +292,7 @@ end)</code></pre></div>
 
     <section class="dcSection" id="ui">
       <h2>Interface</h2>
+      <p>The Explorer lets every supported object own children. Use <b>+</b> or <b>Insert Object</b> on any row, or drag an object onto another row. ScreenGuis, controls, Scripts, Folders, Models, parts, lights, prompts and UI modifiers all support children. Copy, duplicate, delete, undo and saves preserve the entire mixed hierarchy. Parent cycles are blocked.</p>
       <p>UI is built under <b>StarterGUI</b>. The root of every interface is a <b>ScreenGui</b>. Inside it, use Frames, text, images, scrolling frames, folders and modifier objects.</p>
       <h3>Object types</h3>
       <div class="dcTableWrap">
@@ -443,7 +444,76 @@ Anchor    0.5, 0.5</pre>
         <li>Every stack has one event. To handle two events, insert two scripts.</li>
         <li>Blocks inside a <b>body</b> (repeat, if, after) belong to that block and are indented.</li>
       </ul>
-      <div class="dcNote"><b>Script order.</b> Studio collects scripts from StarterGUI, Workspace and ReplicatedStorage, runs Script objects before LocalScript objects, then starts event listeners. Do not rely on one script starting before another; use a variable or a delay if order matters.</div>
+      <div class="dcNote"><b>Server and client.</b> Script objects (Code and Blocks) run once in Triancle’s Rust simulation server, in solo tests, team tests and published games. LocalScript objects run on each player’s client. Published player maps omit server source. Use Scripts for permission checks and shared gameplay.</div>
+      <h3 id="server-security">Server requests and private state</h3>
+      <p>Server startup runs once, before players join. Use <code>game.onPlayerJoined</code> or <code>game.onCharacterAdded</code> for player-specific setup. Client requests carry the authenticated account ID supplied by the server. Validate permissions and payloads inside the handler.</p>
+      <pre>-- Script
+local ADMIN = "YOUR-ACCOUNT-UUID"
+game.onServerEvent("PoseArm", function(data, userId)
+  if userId ~= ADMIN or type(data) ~= "table" then return end
+  if type(data.angle) ~= "number" or data.angle &lt; -90 or data.angle &gt; 90 then return end
+  game.jointTransform("RightShoulder", 0, 0, 0, 0, 0, data.angle, userId)
+  game.fireClient(userId, "PoseApplied", { angle = data.angle })
+end)
+
+-- LocalScript
+ game.fireServer("PoseArm", { angle = 45 })
+ game.onClientEvent("PoseApplied", function(data) print(data.angle) end)</pre>
+      <p><code>game.setPrivateVar(name,value)</code> and <code>game.getPrivateVar(name)</code> keep room state on the server. Normal <code>setVar/getVar</code> values replicate. Private variables reset when the room closes. <code>game.fireAllClients(name,data)</code> broadcasts; <code>game.fireClient(userId,name,data)</code> sends a private reply. Remote payloads support JSON-compatible values up to 8 KB. <code>game.remoteField(key)</code> reads the current event payload field, including after waits. Requests are rate limited, and unregistered remote names are ignored.</p>
+      <p>Blocks provide <b>when server receives</b>, <b>when client receives</b>, <b>send to server</b>, <b>send to user</b>, event-field reads, private variables and <b>if running on server</b>. Client rendering can be changed by the player; server state and permission checks remain authoritative.</p>
+      <h3 id="pointer-input">Viewport input and gravity gun</h3>
+      <p>In a LocalScript, <code>game.onPointerDown(function(part, hitPosition) ... end)</code> receives left clicks on the 3D viewport. Both arguments are nil for empty space. <code>game.pointerRay()</code> returns origin and direction Vector3 values for cursor aiming, or screen-center aiming in first person and shift lock. GUI clicks are excluded.</p>
+      <p><code>part.Id</code> is its stable scene ID; <code>game.getObject(id)</code> returns the instance or nil. Server scripts can call <code>game.getAssemblyParts(part)</code> to get its connected parts with the root first. <code>game.raycast(origin,direction,distance,ignore,clearance)</code> checks server collision boxes and returns nil or a table with Part, Position and Distance. Direction is normalized; ignore accepts a part or list, and optional clearance is a number or Vector3 for a padded box sweep.</p>
+      <p>The <a href="examples/gravity-gun/README.md">gravity gun example</a> includes a Script and LocalScript with click-to-grab, aiming and Q to drop. Put unanchored props in Workspace &gt; Grabbable. The server validates requests and replicates movement.</p>
+      <h3 id="scene-joints">Joint game objects</h3>
+      <p>Insert <b>WeldConstraint</b>, <b>Weld</b> or <b>Motor6D</b> from any Explorer <b>+</b> menu. Set their <b>Part0</b> and <b>Part1</b> in Properties. <b>Enabled</b> switches the connection; <b>Active</b> reports whether the connection is currently solving. Weld and Motor6D provide C0/C1 position and rotation controls; Motor6D also provides Transform. Inspector rotation uses degrees, while CFrame.Angles uses radians.</p>
+      <p>WeldConstraint preserves the relative pose when connected. Weld joins the C0 and C1 attachment frames. Motor6D adds an editable Transform for moving mechanisms and animation. Keep one part anchored for a fixed assembly, or unanchor the assembly to let it fall. Two independently anchored parts stay fixed. These instances save with the map, synchronize in Team Create and run in the native server. Copied joints reconnect to copied parts; renaming a part keeps its connections.</p>
+      <pre>local base = workspace:WaitForChild("Base")
+local door = workspace:WaitForChild("Door")
+door.Anchored = false
+local motor = Instance.new("Motor6D", base)
+motor.Name = "DoorMotor"
+motor.Part0 = base
+motor.Part1 = door
+motor.C0 = CFrame.new(0, 0, 3)
+motor.C1 = CFrame.new(0, 0, -2)
+game.every(.05, function()
+  motor.Transform = CFrame.Angles(0, math.sin(game.time()) * .7, 0)
+end)</pre>
+      <p><code>workspace</code> (also <code>game.world()</code>) exposes the scene. <code>Instance.new(class,parent)</code> creates Part, Folder, Model, WeldConstraint, Weld or Motor6D instances. The parent can be a scene or character object; Workspace is the default when omitted. Use Name, Parent, FindFirstChild, WaitForChild, GetChildren, GetDescendants, IsA and Destroy. Joint Part0/Part1 properties hold part references. Server changes replicate; LocalScript edits remain local.</p>
+      <h3 id="multiple-selection">Selecting multiple objects</h3>
+      <p><b>Ctrl/Cmd-click</b> toggles Explorer objects, including mixed types. <b>Shift-click</b> selects a visible range, and <b>Ctrl/Cmd+A</b> selects visible objects. Copy, cut, paste, duplicate, delete and drag-and-drop apply to the selection. Right-clicking a selected object keeps the group selected. Selected 3D parts share the transform gizmo.</p>
+      <h3 id="character-rigs">Characters and joints</h3>
+      <p>The existing character appearance and walking animation are preserved. Each character has a Model, Humanoid, HumanoidRootPart, Torso, Head, LeftArm, RightArm, LeftLeg and RightLeg. Motor6Ds named RootJoint, Neck, LeftShoulder, RightShoulder, LeftHip and RightHip connect them. Names with spaces, such as <code>Right Shoulder</code>, are accepted.</p>
+      <pre>-- Script
+game.onCharacterAdded(function(character, userId)
+  local shoulder = character:FindFirstChild("Right Shoulder", true)
+  shoulder.Transform = CFrame.Angles(0, 0, math.rad(30))
+  character.Humanoid.WalkSpeed = 18
+  local hat = game.createCharacterPart("MyHat", Vector3.new(1, .4, 1),
+    CFrame.new(0, 5.5, 0), userId)
+  game.createJoint("WeldConstraint", "HatWeld", character.Head, hat, userId)
+end)</pre>
+      <p><code>game.character(userId)</code> returns the character; omit the ID inside a player event or a LocalScript. <code>game.players()</code> returns player records with <code>UserId</code> and <code>Character</code>. Character objects support <code>FindFirstChild</code>, <code>WaitForChild</code>, <code>FindFirstChildOfClass</code>, <code>GetChildren</code>, <code>GetDescendants</code>, <code>IsA</code> and <code>Destroy</code>.</p>
+      <p>Use <code>game.createJoint(class,name,part0,part1,userId)</code> with Motor6D, Weld or WeldConstraint. Motor6D and Weld expose Part0, Part1, C0, C1 and Enabled; Motor6D also exposes Transform. A WeldConstraint holds the relative pose captured at creation. Use <code>CFrame.new</code>, multiplication, <code>Inverse</code> and <code>CFrame.Angles</code> (radians), or <code>game.jointTransform(name,x,y,z,rx,ry,rz,userId)</code> (degrees). Parts expose Color (hex), Transparency, Size, CFrame and Position. Humanoid exposes Health, MaxHealth, WalkSpeed and JumpPower.</p>
+      <p>The creation pose passed to <code>game.createCharacterPart</code> is relative to the character’s foot origin. Reading a part’s CFrame or Position returns world coordinates. Server changes replicate. LocalScript joint poses are cosmetic and limited to the local character. Respawning rebuilds the character. The rig uses kinematic joints and retains the current character collision; force-based ragdolls, R15 and an animation timeline are not included. Reference: <a href="https://create.roblox.com/docs/reference/engine/classes/JointInstance">Roblox JointInstance</a> and <a href="https://create.roblox.com/docs/reference/engine/classes/WeldConstraint">WeldConstraint</a>.</p>
+      <h3 id="user-ids">User IDs</h3>
+      <p>Every signed-in account has a permanent UUID. Copy yours from the Studio account menu, or copy a collaborator's ID with the <b>ID</b> button in Team Create. IDs remain the same when usernames change.</p>
+      <div class="dcTableWrap"><table><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody>
+        <tr><td><code>game.userId()</code></td><td>The local player's account ID. In a team server event, the authenticated player who triggered that event. Empty when signed out or in a global server startup task.</td></tr>
+        <tr><td><code>game.userName()</code></td><td>The corresponding username.</td></tr>
+        <tr><td><code>game.isUser("UUID")</code></td><td>True when the current player has this account ID.</td></tr>
+        <tr><td><code>game.onPlayerJoined(function(userId) ... end)</code></td><td>Server callback for each player joining a game or test. Tasks spawned inside the callback retain that player's identity, including after waits.</td></tr>
+      </tbody></table></div>
+      <p>Blocks provide <b>if user is</b>, <b>if user is not</b>, <b>if user ID is in</b> (IDs separated by commas or spaces), <b>set variable to user ID</b> and <b>set variable to username</b>. <b>When a player joins (server)</b> supplies that player's identity to the stack.</p>
+      <h4>Personal admin panel (LocalScript)</h4>
+      <pre>game.guiVisible("AdminPanel", game.isUser("YOUR-ACCOUNT-UUID"))</pre>
+      <h4>Protect the action too (Script)</h4>
+      <pre>game.onClick("AdminButton", function()
+  if not game.isUser("YOUR-ACCOUNT-UUID") then return end
+  game.partColor("AdminPart", "#ffaa22")
+end)</pre>
+      <p>Hiding a panel controls its appearance. Server-side identity checks protect shared actions; the server uses the signed-in connection's ID and ignores IDs supplied by event messages.</p>
     </section>
 
     <section class="dcSection" id="events">
@@ -717,7 +787,9 @@ end)</code></pre></div>
             <tr><td><code>studio.renamePart(name, newName)</code></td><td>Renames a part and updates attached scripts, prompts and lights.</td></tr>
             <tr><td><code>studio.duplicatePart(name, dx, dy, dz)</code></td><td>Copies a part and its lights, then offsets it. Returns the new name.</td></tr>
             <tr><td><code>studio.rotatePart(name, x, y, z)</code></td><td>Rotates by degrees, relative to the current orientation.</td></tr>
-            <tr><td><code>studio.addFolder(name)</code> / <code>deleteFolder(id)</code> / <code>setPartParent(part, id)</code></td><td>Folders in Workspace.</td></tr>
+            <tr><td><code>studio.addFolder(name, parent)</code> / <code>deleteFolder(id)</code> / <code>setPartParent(part, id)</code></td><td>Folders and part parenting. The parent can be any object ID, name or service.</td></tr>
+            <tr><td><code>studio.addObject(class, name, parent)</code></td><td>Creates any supported object under any parent and returns its stable ID. Examples: Model inside ScreenGui, Script inside a button, or Part inside a Folder.</td></tr>
+            <tr><td><code>studio.setParent(object, parent)</code></td><td>Reparents any object by ID or name. Services are Workspace, StarterGUI and ReplicatedStorage. Moving an ancestor into its own descendant is rejected.</td></tr>
             <tr><td><code>studio.addLight(part, type, color, brightness, range, face, angle)</code></td><td>Adds a light object and returns its id.</td></tr>
             <tr><td><code>studio.setLight(id, prop, value)</code> / <code>removeLight(id)</code></td><td>Colour, Brightness, Range, Angle, Face, Enabled or Shadows.</td></tr>
             <tr><td><code>studio.addPrompt(part, action, object, hold, distance, key)</code></td><td>Adds a ProximityPrompt and returns its id.</td></tr>
@@ -725,7 +797,7 @@ end)</code></pre></div>
             <tr><td><code>studio.addGui(class, name, parent)</code></td><td>Creates ScreenGui, Frame, ScrollingFrame, TextLabel, TextButton, TextBox, ImageLabel, ImageButton, Folder or a UI modifier. Returns the actual name.</td></tr>
             <tr><td><code>studio.setGui(name, prop, value)</code> / <code>getGui</code> / <code>deleteGui</code></td><td>Reads, writes or deletes UI properties. Position and Size accept UDim2 text.</td></tr>
             <tr><td><code>studio.guiCount()</code> / <code>guiName(i)</code> / <code>guiNames(sep)</code></td><td>Lists UI objects.</td></tr>
-            <tr><td><code>studio.addScript(class, name, parent, code)</code></td><td>Adds a Script or LocalScript under ReplicatedStorage, Workspace, a part or a UI object. Returns its name.</td></tr>
+            <tr><td><code>studio.addScript(class, name, parent, code)</code></td><td>Adds a Script or LocalScript under any object or service. Nested scripts run in both Code and Blocks. Returns its name.</td></tr>
             <tr><td><code>studio.setScript(name, prop, value)</code> / <code>deleteScript(name)</code></td><td>Sets Code or Mode, or removes a script.</td></tr>
           </tbody>
         </table>
@@ -841,12 +913,19 @@ end)</code></pre></div>
       <h2>Team Create</h2>
       <ol class="dcSteps">
         <li>Open a game and press <b>Team</b> in the top bar.</li>
-        <li>Start a session. It appears automatically under <b>Open teams</b> for other signed-in Studio users.</li>
-        <li>Join an open team from that list. Invite links still work for direct invites.</li>
-        <li>Everyone in the session appears in the People list. Edits sync through Supabase Realtime.</li>
-        <li>The host's copy is the one saved locally. Changes are last-write-wins per object.</li>
+        <li>Choose <b>Enable Team Create</b>. The project is saved privately to your account.</li>
+        <li>The owner can invite friends or copy an invite link. Only owners and invited collaborators see the game under <b>Shared games</b>; there is no public team directory. Anyone signed in with the invite link can accept it, so share it with your collaborators.</li>
+        <li>Collaborators retain access when everyone leaves. Reopen the project from the separate <b>Team Create</b> tab on the Studio home screen, even when the owner is offline. Team projects are excluded from normal game lists.</li>
+        <li>Each editor camera has a colored smiling ball with axis arrows and a name tag. The marker follows the camera, disappears during play, and is never saved as a game object.</li>
+        <li>Edits are saved to the server by object and property. Editing a part's position does not replace someone else's color or edits to another part. Simultaneous changes to the same property use the last server-accepted value.</li>
+        <li>Undo reverses your own edits and skips properties subsequently changed by a teammate. Unsynced changes are kept on this device and retried after reconnecting or reloading Studio. If a script conflict prevents a change from being saved, <b>Download recovery copy</b> keeps a copy of that draft.</li>
+        <li>Opening a script takes an editing lock for Code and Blocks. Others can edit different scripts. Closing it releases the lock; a disconnected editor's lock expires after 35 seconds.</li>
+        <li><b>Start team test</b> creates a frozen test snapshot. Teammates choose <b>Join team test</b> to enter the same multiplayer room with their own avatars. Stop exits your own test; <b>End test</b>, available to the owner or test starter, ends it for everyone.</li>
+        <li>Private gamepasses use the original game's ID for all collaborators. Test purchases grant temporary ownership for that player's test and never spend Shapes.</li>
+        <li>Only the owner can publish or manage collaborators. Removing someone also rotates the invite link. Leaving a session never removes another user's access or stops their test.</li>
       </ol>
-      <div class="dcNote"><b>Conflict rule.</b> Do not edit the same part or script at the same time from two machines. The last change replaces the earlier one.</div>
+      <div class="dcNote"><b>Server setup.</b> Run <code>supabase_team_create.sql</code> after the private draft and gamepass migrations, and run the updated Rust server with <code>npm start</code>. Team tests authenticate each connection against Supabase, verify membership and load the saved test snapshot on the server. Script objects, timers, variables, part physics and player movement/health run in that independent server room; clients predict movement and render snapshots. No editor browser owns the simulation. The Node fallback and static hosting alone do not provide this service; set <code>CFG.TEAM_SERVER_URL</code> to a deployed Rust server when hosting the website separately.</div>
+      <p>The team simulation currently supports up to 2,000 parts and 64 server scripts per room. It uses bounding-box collision for world parts. Client effects and camera controls remain local. Empty rooms expire after two minutes; active rooms continue when the person who started the test leaves.</p>
     </section>
 
     <section class="dcSection" id="troubleshooting">
@@ -895,7 +974,7 @@ end)</code></pre></div>
   </main>
 </div>
 
-<script src="js/studio/docs-data.js?v=1.17.5-create1"></script>
+<script src="js/studio/docs-data.js?v=1.17.5-server1"></script>
 <script src="js/studio/docs.js?v=1.17.5-create1"></script>
 </body>
 </html>

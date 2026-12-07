@@ -1,0 +1,101 @@
+"use strict";
+
+/* Published games and Studio previews use an authenticated Rust simulation.
+   LocalScripts still run locally; Script objects run once in the server room. */
+const TriancleTeamRuntime = (() => {
+  let socket=null, options=null, stopped=false, reconnect=0, applying=false;
+  const rows=new Map(), ui=new Map();let lightsSignature="", outbound=[];
+  function send(value){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(value));else if(outbound.length<64)outbound.push(value)}
+  function event(kind,name){if(!options||applying)return;send({t:"teamEvent",kind,name:String(name??"")})}
+  function applyAction(action,persistent=false){
+    if(action.userId&&action.userId!==scriptingUserId())return;
+    const key=action.kind+":"+JSON.stringify(action.args?.slice(0,action.kind==="guiProp"?2:1)||[]),sig=JSON.stringify(action);
+    if(persistent&&ui.get(key)===sig)return;if(persistent)ui.set(key,sig);
+    if(action.kind==="remoteClient"){
+      const event=JSON.stringify({kind:"remoteClient",name:action.args[0],data:action.args[1]});for(const q of CODE_QUEUES){q.push(event);if(q.length>200)q.shift()}window.dispatchEvent(new CustomEvent("triancle-client-event",{detail:{name:action.args[0],data:action.args[1]}}));return;
+    }
+    if(action.kind==="log"){console.log("[Triancle server]",...(action.args||[]));return}
+    if(action.kind==="explosionVisual"){
+      const [x,y,z,radius]=action.args;fxParticleBurst(x,y,z,"#ff9a3c",45,Math.max(3,radius),.3,.55,0);fxShakeScreen(Math.min(24,radius),.45);return;
+    }
+    codeAction(action.kind,...(action.args||[]));
+  }
+  function renameSpawned(from,to){
+    const mesh=PART_MESHES.get(from),info=PART_INFO.get(from);if(!mesh)return;
+    const boxes=PART_TOUCH.get(from)||[];for(const b of boxes){const index=solids.indexOf(b);if(index>=0)solids.splice(index,1)}
+    PART_MESHES.delete(from);PART_INFO.delete(from);PART_TOUCH.delete(from);PART_SOLIDS.delete(from);PART_COLLIDE.delete(from);
+    PART_MESHES.set(to,mesh);PART_INFO.set(to,info);PART_COLLIDE.add(to);
+  }
+  function applyState(packet){
+    applying=true;
+    try{
+      CharacterRigs.update(packet.rigs);
+      WorldObjectRuntime.update(packet.objects);
+      for(const name of packet.inputs||[])if(!CODE_CLICK_TARGETS.has(String(name).toLowerCase()))registerCodeClick(name);
+      const current=new Set();
+      for(const row of packet.parts||[]){
+        const name=String(row[13]||""),sig=JSON.stringify(row);current.add(name);if(rows.get(name)===sig)continue;
+        if(!PART_MESHES.has(name))renameSpawned(spawnRuntimePart({shape:row[10],x:row[3],y:row[4],z:row[5],sx:row[0],sy:row[1],sz:row[2],color:"#"+(row[7]>>>0).toString(16).padStart(6,"0")}),name);
+        const old=rows.get(name),prev=old?JSON.parse(old):null,mesh=PART_MESHES.get(name);
+        if(!prev||[0,1,2].some(i=>prev[i]!==row[i]))setPartSize(name,row[0],row[1],row[2]);
+        setPartPosition(name,row[3],row[4],row[5]);
+        if(!prev||JSON.stringify(prev[6])!==JSON.stringify(row[6])){
+          const r=row[6]||[1,0,0,0,1,0,0,0,1],m=new THREE.Matrix4().set(r[0],r[1],r[2],0,r[3],r[4],r[5],0,r[6],r[7],r[8],0,0,0,0,1);mesh.quaternion.setFromRotationMatrix(m);rebuildPartBoxes(name);
+        }
+        if(!prev||prev[7]!==row[7])setPartColour(name,"#"+(row[7]>>>0).toString(16).padStart(6,"0"));
+        if(!prev||prev[8]!==row[8])setPartTransparency(name,row[8]);
+        if(!prev||prev[9]!==row[9])setPartCollide(name,!!row[9]);
+        if(!prev||prev[11]!==row[11])setRuntimePartMaterial(name,row[11]);
+        rows.set(name,sig);
+      }
+      for(const name of rows.keys())if(!current.has(name)){destroyRuntimePart(name);rows.delete(name)}
+      const signature=JSON.stringify(packet.lights||[]);if(lightsSignature!==signature){guiLayerMap.lights=packet.lights||[];setupRuntimeLights(guiLayerMap.lights);lightsSignature=signature;}
+      for(const [name,value] of Object.entries(packet.vars||{}))if(String(scriptVar(guiLayerMap,name))!==String(value))setScriptVar(guiLayerMap,name,String(value));
+      // Apply global UI before personal UI so an admin-only override stays local.
+      const merged=new Map();
+      for(const action of (packet.ui||[]).filter(a=>!a.userId).concat((packet.ui||[]).filter(a=>a.userId===scriptingUserId()))){
+        merged.set(action.kind+":"+JSON.stringify(action.args?.slice(0,action.kind==="guiProp"?2:1)||[]),action);
+      }
+      for(const action of merged.values())applyAction(action,true);
+      for(const action of packet.actions||[])if(!packet.ui?.some(p=>JSON.stringify(p)===JSON.stringify(action)))applyAction(action);
+    } finally {applying=false;}
+  }
+  function applyPlayer(state){
+    const pos=new THREE.Vector3().fromArray(state.pos),distance=pos.distanceTo(player.pos);
+    if(distance>2.5||player.alive!==(state.health>0)){player.pos.copy(pos);player.prev.copy(pos)}
+    else if(distance>.15){player.pos.lerp(pos,.3);player.prev.copy(player.pos)}
+    if(state.health<=0&&player.alive)killPlayer();else if(state.health>0&&!player.alive)respawn();
+    localAvatar.authoritativeFacing=state.facing;
+    player.health=state.health;player.maxHealth=state.maxHealth;player.ff=state.ff;
+    me.avatar.group.visible=state.health>0&&!state.hidden;
+    player.onGround=state.ground;player.vel.y=state.vel[1];
+    CFG.WALK_SPEED=state.speed;CFG.JUMP_POWER=state.jumpPower;CFG.GRAVITY=state.gravity;paintVitals();
+  }
+  async function connect(){
+    if(stopped)return;
+    const session=await getSB()?.auth.getSession(),token=session?.data?.session?.access_token;
+    if(!token){fxToast("Sign in to run server scripts.");return}
+    const url=CFG.TEAM_SERVER_URL||CFG.SERVER_URL||((location.protocol==="https:"?"wss://":"ws://")+location.host);
+    socket=new WebSocket(url);NET.mode="runtime";NET.ws=socket;NET.status="connecting…";
+    socket.onopen=()=>{
+      send(options.teamId?{t:"teamJoin",teamId:options.teamId,playId:options.id,token,colors:myColors,items:WEAR.mine}:
+        {t:"gameJoin",gameId:options.gameId,preview:!!options.preview,previewId:options.previewId,map:options.preview?options.map:undefined,token,colors:myColors,items:WEAR.mine});
+    };
+    socket.onmessage=ev=>{
+      let packet;try{packet=JSON.parse(ev.data)}catch(_){return}
+      if(packet.t==="teamState")applyState(packet);
+      else if(packet.t==="teamPlayer")applyPlayer(packet);
+      else if(packet.t==="teamError"){stopped=true;fxToast(packet.message);console.warn("[Triancle server]",packet.message)}
+      else if(packet.t==="teamLog"){console.warn("[Server script]",packet.message);fxToast("A server script failed. Check the console.")}
+      else{if(packet.t==="welcome"){NET.status="online";NET.lastSig="";NET.idle=1;for(const value of outbound.splice(0))send(value)}onNetMessage(packet)}
+    };
+    socket.onclose=()=>{NET.status="offline · reconnecting";NET.id=null;for(const id of Array.from(players.keys()))if(id!=="me")removePlayer(id);if(!stopped)reconnect=setTimeout(connect,1800)};
+    socket.onerror=()=>{if(!stopped)fxToast("Can't reach the simulation server.")};
+  }
+  function start(value){options=value;window.__SERVER_RUNTIME__=true;stopped=false;for(const [name] of PART_MESHES)rows.set(name,"");connect()}
+  document.addEventListener("click",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name],.ggScreen[data-name]');if(el)event("click",el.dataset.name)},true);
+  document.addEventListener("mouseover",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name]');if(el&&!el.contains(e.relatedTarget))event("hover",el.dataset.name)},true);
+  document.addEventListener("scroll",e=>{if(!options)return;const el=e.target.closest?.('.ggObj[data-name]');if(el)event("scroll",el.dataset.name)},true);
+  window.addEventListener("pagehide",()=>{stopped=true;clearTimeout(reconnect);socket?.close()});
+  return {start,event,remote:(name,data)=>{if(options&&name.length<=64&&JSON.stringify(data??null).length<=8192)send({t:"remoteEvent",name,data})},active:()=>!!options,applying:()=>applying};
+})();

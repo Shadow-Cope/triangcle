@@ -40,7 +40,8 @@ const CFG = {
 
   NAME_DISTANCE:   100,      // [R] Humanoid.NameDisplayDistance
   NET_SEND_HZ:     20,       // how often your state is sent to the server
-  SERVER_URL:      "",       // optional own Rust WebSocket server; ignored if Supabase is set
+  SERVER_URL:      "",       // optional Rust WebSocket service for games and legacy rooms
+  TEAM_SERVER_URL: "",       // authoritative game/test Rust service; empty = SERVER_URL or same host
   SUPABASE_URL:      "https://dkyqelgdnzsuxgfhzinf.supabase.co",     // https://xxxx.supabase.co   (Project Settings -> API)
   SUPABASE_ANON_KEY: "sb_publishable_69j232n97HQQzJ769gyqxA_YXrju9ld",     // the public "anon" key
   ROOM:              "baseplate-1",  // channel name; players in the same room see each other

@@ -1,0 +1,9 @@
+Team Create shared projects, authoritative server scripts, joints and parenting
+
+- Team Create is now a durable invite-only shared project with server-ordered
+  patches, script leases, recovery and shared multiplayer test rooms.
+- Added the native Rust/Luau authoritative simulation for Script objects and the
+  server runtime/Team Create Supabase migrations.
+- Added WeldConstraint, Weld and Motor6D joints, unrestricted object parenting,
+  multi-select Explorer tools and the gravity gun example.
+- Added character rigs, pointer/raycast helpers and server/client events.

@@ -229,6 +229,7 @@ button { cursor: pointer; }
 .stTeamOpen:first-child { border-top: 0; }
 .stTeamFriend { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-top: 1px solid #262626; }
 .stTeamFriend:first-child { border-top: 0; }
+.stTeamMemberState { display: block; color: #aaa; font-size: 11px; margin-top: 3px; }
 .stTeamFriend span { color: #ddd; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stTeamActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .stTeamEmpty { color: #8d8d8d; font-size: 12px; line-height: 1.5; padding: 8px 0; }

@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="icon" href="assets/img/app-icon.png?v=1.17.5">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
-<link rel="stylesheet" href="css/studio.css?v=1.17.5-controls1">
+<link rel="stylesheet" href="css/studio.css?v=1.17.5-team3">
 </head>
 <body class="stMenuBody">
 
@@ -71,6 +71,7 @@
         <svg class="rsChev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <div class="rsAccountMenu" id="stAccountMenu" role="menu" hidden>
+        <button type="button" id="stCopyUserId" role="menuitem">Copy user ID</button>
         <button type="button" id="stSignOut" role="menuitem">Sign out</button>
       </div>
     </div>
@@ -95,6 +96,10 @@
       <button class="rsNavItem" data-nav="templates" type="button">
         <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
         Templates
+      </button>
+      <button class="rsNavItem" data-nav="teams" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 4v2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        Team Create
       </button>
       <a class="rsNavItem" href="studio-docs.html" target="_blank" rel="noopener">
         <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 7h8M8 11h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -417,7 +422,7 @@
       <aside class="rsDock" id="stDock">
         <section class="rsPanel" id="stExplorerPanel">
           <div class="rsPanelHead">Explorer</div>
-          <div class="rsTree" id="stTree"></div>
+          <div class="rsTree" id="stTree" aria-multiselectable="true"></div>
           <div class="rsPanelFoot">Hover a row and press + to insert &middot; drag rows to move scripts and UI</div>
         </section>
 
@@ -518,6 +523,8 @@
 <script src="js/core/config.js"></script>
 <script src="js/core/image-assets.js?v=1"></script>
 <script src="js/core/ui-scaling.js?v=2"></script>
+<script src="js/core/instance-tree.js?v=2"></script>
+<script src="js/core/joints.js?v=1"></script>
 <script src="js/studio/store.js?v=drafts1"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/lua/lua.min.js"></script>
@@ -526,13 +533,15 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
 <script src="js/studio/ui.js?v=1.17.5"></script>
 <script src="js/studio/showcase.js"></script>
-<script src="js/studio/play.js?v=create1"></script>
+<script src="js/studio/play.js?v=team3"></script>
 <script src="js/core/textures.js?v=1.17.5"></script>
-<script src="js/studio/editor.js?v=1.17.5-childscale2"></script>
-<script src="js/studio/menu.js?v=drafts1"></script>
-<script src="js/studio/team.js?v=1.17.5"></script>
+<script src="js/studio/editor.js?v=1.17.5-objects1"></script>
+<script src="js/studio/menu.js?v=team3"></script>
+<script src="js/studio/team-markers.js?v=1"></script>
+<script src="js/studio/team-model.js?v=1"></script>
+<script src="js/studio/team.js?v=1.17.5-parenting1"></script>
 <script src="js/studio/quick-ui.js?v=1.17.5-images1"></script>
-<script src="js/studio/plugins.js?v=1.17.5"></script>
+<script src="js/studio/plugins.js?v=1.17.5-parenting1"></script>
 <script src="js/studio/auth.js?v=1.17.5-drafts1"></script>
 </body>
 </html>

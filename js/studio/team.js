@@ -1,559 +1,248 @@
 "use strict";
 
-/* =====================================================================
-   Triancle Studio - Team Create
-   - Host starts a session for the open game and shares a link/code.
-   - Active sessions are advertised on a Supabase Realtime directory, so
-     other signed-in Studio users can join from the Team panel without
-     entering a server address or team code.
-   - Guests join the link; the host sends the current game over a
-     Supabase Realtime channel and edits sync both ways (last write wins).
-   - Friends are read from the normal friendships table, and an invite can
-     be pushed to a friend's open Studio through their user channel.
-   ===================================================================== */
-const StudioTeam = (function () {
-  const $ = id => document.getElementById(id);
-  const TAB_ID = Math.random().toString(36).slice(2, 10);
-  const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-  const esc = value => String(value == null ? "" : value).replace(/[&<>"']/g, c => ESC[c]);
-
-  const state = {
-    user: null, name: "", sb: null,
-    active: false, host: false, guest: false, session: "", ready: false,
-    channel: null, inviteChannel: null,
-    directoryChannel: null, directoryReady: false, teams: [],
-    participants: [], friends: [], friendsState: "idle",
-    pendingInvite: null, status: "", statusTimer: 0,
-    changeTimer: 0, joinTimer: 0, toastTimer: 0,
-    applying: false, joining: false, sawHost: false,
-  };
-
-  function isActive() { return state.active; }
-  function isGuest() { return state.active && state.guest; }
-  function shouldBlockSave() { return isGuest(); }
-  function isApplying() { return state.applying; }
-
-  function teamUrl(session) {
-    const url = new URL("studio.html", location.href);
-    if (session) url.searchParams.set("team", session);
-    else url.searchParams.delete("team");
-    return url.href;
+/* Broadcasts are wake-up hints; authenticated RPCs merge and save all changes.
+   No participant is a host, and no browser owns the lifetime of a project. */
+const StudioTeam = (() => {
+  const $=id=>document.getElementById(id), M=StudioTeamModel, CLIENT=crypto.randomUUID();
+  const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const s={user:null,name:"",sb:null,team:null,server:null,visible:null,pending:[],batch:null,channel:null,invites:null,
+    active:false,applying:false,syncing:false,online:false,projects:[],friends:[],people:[],locks:[],undo:[],redo:[],
+    timer:0,poll:0,status:"",script:null,lease:0,playing:null,epoch:0,recovery:null,cameras:new Map(),cameraTimer:0};
+  let pointerDown=false, opening=false, scriptRequest=0, leaving=null;
+  const active=()=>s.active, owner=()=>active()&&s.team.owner_id===s.user?.id;
+  const key=()=>"triancle_team:"+s.user.id+":"+s.team.id;
+  function status(text){s.status=text;render()}
+  function errorText(error){
+    const text=String(error?.message||error);
+    if(/PGRST|42883|could not find|does not exist|schema cache/i.test(text))return "Team Create needs supabase_team_create.sql installed.";
+    if(/team_access_denied/.test(text))return "Your team access was removed. Your local recovery copy is kept.";
+    if(/invite_not_found/.test(text))return "This invite is no longer valid.";
+    return "Connection lost · changes kept on this device. Retrying…";
   }
-
-  function setStatus(text, ms) {
-    state.status = text || "";
-    const sub = $("stTeamSub");
-    if (sub) sub.textContent = state.status || defaultSub();
-    clearTimeout(state.statusTimer);
-    if (ms) state.statusTimer = setTimeout(() => { state.status = ""; renderPanel(); }, ms);
+  async function rpc(name,args={}){if(!s.sb)throw Error("not_logged_in");const r=await s.sb.rpc(name,args);if(r.error)throw r.error;return r.data}
+  function persist(){
+    if(!active()||!s.server)return;
+    try{localStorage.setItem(key(),JSON.stringify({server:s.server,pending:s.pending,batch:s.batch,visible:s.visible}))}
+    catch(_){status("Device storage is full · keep Studio open until changes are synced.")}
   }
-  function defaultSub() {
-    if (!state.active) return "Work on this game with friends";
-    if (state.joining) return "Connecting to the host…";
-    return state.host ? "You are hosting · edits save on this device" : "Connected · edits save on the host's device";
+  function cacheOwner(){
+    if(!owner()||!s.server)return;
+    const list=studioLoadAll(),old=list.find(g=>g.id===s.team.studio_id),payload=M.decode(s.server);
+    const saved={...old,id:s.team.studio_id,created_by:s.team.owner_id,name:payload.name,map:payload.map,
+      cloudDirty:false,cloudName:payload.name,updated:Date.now(),teamId:s.team.id,...(s.team.published?{publish:{...old?.publish,id:s.team.game_id}}:{})};
+    if(old)list[list.indexOf(old)]=saved;else list.push(saved);studioWriteAll(list);
   }
-
-  function updateButton() {
-    const b = $("stTeam");
-    if (!b) return;
-    b.classList.toggle("on", state.active);
-    b.setAttribute("aria-expanded", $("stTeamPanel") && !$("stTeamPanel").hidden ? "true" : "false");
-    const label = b.querySelector("span");
-    if (label) label.textContent = state.active ? "Team " + Math.max(1, state.participants.length) : "Team";
-    const dot = $("stTeamDot");
-    if (dot) dot.hidden = !state.active;
+  function capture(record=true){
+    if(!active()||s.applying||!StudioEditor.isOpen()||StudioEditor.game.teamId!==s.team.id||!s.visible)return [];
+    const current=M.encode(StudioEditor.game),ops=M.diff(s.visible,current);if(!ops.length)return [];
+    s.pending.push(...ops);s.visible=M.clone(current);
+    if(record){const now=Date.now(),last=s.undo.at(-1);if(last&&now-last.time<500){last.ops.push(...ops);last.time=now}else{s.undo.push({ops,time:now});if(s.undo.length>80)s.undo.shift()}s.redo=[]}
+    persist();return ops;
   }
-
-  function openPanel() {
-    const p = $("stTeamPanel");
-    if (!p) return;
-    if (state.sb) joinDirectory();
-    if (state.user && state.friendsState !== "loading") loadFriends();
-    renderPanel();
-    p.hidden = false;
-    updateButton();
+  function noteChange(){if(!active()||s.applying)return;capture();clearTimeout(s.timer);s.timer=setTimeout(sync,180)}
+  const busy=()=>pointerDown||document.activeElement?.matches('input,textarea,[contenteditable="true"],.CodeMirror *')||StudioEditor.teamBusy?.();
+  const composed=()=>M.apply(M.apply(s.server,s.batch?.ops||[]),s.pending);
+  function paintRemote(force=false){
+    if(!active()||!s.server||!StudioEditor.isOpen()||StudioEditor.game.teamId!==s.team.id||(!force&&busy()))return;
+    capture();const next=composed();if(M.equal(next,s.visible))return;
+    s.applying=true;try{StudioEditor.applyRemoteGame(M.decode(next));s.visible=M.encode(StudioEditor.game)}finally{s.applying=false}persist();
   }
-  function closePanel() {
-    const p = $("stTeamPanel");
-    if (p) p.hidden = true;
-    updateButton();
-  }
-  function togglePanel() {
-    const p = $("stTeamPanel");
-    if (!p) return;
-    if (p.hidden) openPanel(); else closePanel();
-  }
-
-  function people() {
-    if (state.participants.length) return state.participants;
-    return state.user ? [{ id: state.user.id, name: state.name || "You", host: state.host }] : [];
-  }
-
-  function friendsHtml() {
-    if (state.friendsState === "loading") return '<div class="stTeamEmpty">Loading friends…</div>';
-    if (state.friendsState === "error") return '<div class="stTeamEmpty">Couldn\'t load your friends. Check your connection and try again.</div>';
-    if (!state.friends.length) return '<div class="stTeamEmpty">No friends yet. Add friends on the Triancle website, then come back here.</div>';
-    const canInvite = state.active && state.host;
-    return state.friends.map(f =>
-      '<div class="stTeamFriend"><span>' + esc(f.username) + '</span>'
-      + '<button type="button" class="rsBtn" data-team="invite" data-id="' + esc(f.id) + '"' + (canInvite ? "" : " disabled") + '>Invite</button></div>'
-    ).join("");
-  }
-
-  function directoryKey() {
-    return (state.user ? state.user.id : "guest") + ":" + TAB_ID;
-  }
-
-  function readDirectory() {
-    const ch = state.directoryChannel;
-    if (!ch) return;
-    let ps = {};
-    try { ps = ch.presenceState() || {}; } catch (_) {}
-    const seen = new Set();
-    const teams = [];
-    for (const key of Object.keys(ps)) {
-      for (const meta of ps[key] || []) {
-        if (!meta || !meta.session || !meta.host) continue;
-        const session = String(meta.session);
-        if (state.host && session === state.session) continue;
-        if (seen.has(session)) continue;
-        seen.add(session);
-        teams.push({
-          session,
-          game: String(meta.game || "Team game"),
-          host: String(meta.name || "Player"),
-        });
+  function wake(){try{s.channel?.send({type:"broadcast",event:"changed",payload:{revision:s.team.revision}})}catch(_){}}
+  async function sync(){
+    if(!active()||s.syncing)return;capture();s.syncing=true;const epoch=s.epoch;
+    if(!s.batch&&s.pending.length)s.batch={id:crypto.randomUUID(),ops:s.pending.splice(0,2000)};
+    const batch=s.batch;persist();
+    try{
+      const data=await rpc("studio_team_sync",{p_team:s.team.id,p_batch:batch?.id||null,p_ops:(batch?.ops||[]).map(op=>({...op,client_id:CLIENT}))});if(epoch!==s.epoch)return;
+      capture();if(batch)s.batch=null;
+      if(data.rejected?.length){
+        s.recovery={...M.decode(s.visible),at:new Date().toISOString(),conflicts:data.rejected};
+        try{localStorage.setItem(key()+":recovery",JSON.stringify(s.recovery))}catch(_){}
       }
+      const changed=data.revision!==s.team.revision,previousTest=s.team.play?.id;
+      s.team={...s.team,...data};s.server=data.document;s.locks=data.locks||[];s.online=true;
+      if(changed)cacheOwner();
+      s.status=data.rejected?.length?"Some edits conflicted · the saved team version is shown.":"";
+      if(previousTest&&data.play?.id!==previousTest&&s.playing===previousTest){StudioEditor.stopPlay();s.playing=null}
+      paintRemote();persist();render();if(changed&&batch)wake();
+    }catch(error){if(epoch===s.epoch){s.online=false;status(errorText(error));persist()}}
+    finally{if(epoch===s.epoch){s.syncing=false;if(s.pending.length&&s.online){clearTimeout(s.timer);s.timer=setTimeout(sync,100)}}}
+  }
+  async function flush(){
+    capture();for(let i=0;i<80&&active();i++){
+      if(s.syncing){await new Promise(r=>setTimeout(r,30));continue}await sync();
+      if(!s.online)throw Error("Team changes are not synced yet.");if(!s.pending.length&&!s.batch)return;
+    }throw Error("Team changes are still syncing.");
+  }
+  function history(redo=false){
+    capture();const source=redo?s.redo:s.undo,target=redo?s.undo:s.redo,entry=source.pop();if(!entry)return;
+    const before=M.clone(s.visible),next=M.apply(before,M.inverse(entry.ops),true),actual=M.diff(before,next);
+    if(!actual.length){status("That property was changed by a teammate.");return}
+    s.pending.push(...actual.map(op=>({...op,conditional:true})));target.push({ops:actual,time:0});
+    s.applying=true;try{StudioEditor.applyRemoteGame(M.decode(next));s.visible=M.encode(StudioEditor.game)}finally{s.applying=false}
+    persist();clearTimeout(s.timer);s.timer=setTimeout(sync,0);
+  }
+  function readPresence(){
+    if(!s.channel)return;s.people=Object.values(s.channel.presenceState()||{}).flat().filter(p=>p.user_id);
+    const clients=new Set(s.people.map(p=>p.client));for(const client of s.cameras.keys())if(!clients.has(client))s.cameras.delete(client);
+    showCameras();render();
+  }
+  function showCameras(){StudioTeamMarkers.update([...s.cameras.values()].filter(p=>p.editing&&p.client!==CLIENT&&s.team?.members.some(m=>m.id===p.id)))}
+  function cameraPresence(payload){if(!payload||payload.client===CLIENT)return;s.cameras.set(payload.client,payload);showCameras()}
+  function sendCamera(){
+    if(!active()||!s.channel)return;const view=StudioEditor.teamCamera();
+    s.channel.send({type:"broadcast",event:"camera",payload:{...view,editing:!!view,id:s.user.id,client:CLIENT,name:s.name}});
+  }
+  function connect(){
+    const epoch=s.epoch,ch=s.sb.channel("studio-team-v2-"+s.team.id,{config:{presence:{key:CLIENT},broadcast:{self:false}}});s.channel=ch;
+    ch.on("presence",{event:"sync"},readPresence).on("broadcast",{event:"changed"},()=>sync()).on("broadcast",{event:"camera"},({payload})=>cameraPresence(payload));
+    ch.subscribe(code=>{if(epoch!==s.epoch)return;if(code==="SUBSCRIBED"){ch.track({user_id:s.user.id,name:s.name,client:CLIENT});sync()}});
+    clearInterval(s.poll);s.poll=setInterval(()=>{paintRemote();sync()},2500);
+    clearInterval(s.cameraTimer);s.cameraTimer=setInterval(sendCamera,250);
+  }
+  function replaceUrl(url){try{window.history.replaceState(null,"",url)}catch(_){}}
+  async function attach(data){
+    if(leaving)await leaving;
+    if(active())await leaveSession();
+    if(StudioEditor.isOpen())StudioEditor.close(false);
+    s.epoch++;s.team=data;s.server=M.clone(data.document);s.locks=data.locks||[];s.active=true;
+    s.undo=[];s.redo=[];s.pending=[];s.batch=null;s.online=true;s.status="";s.recovery=null;
+    let recovered;try{recovered=JSON.parse(localStorage.getItem(key())||"null")}catch(_){}
+    if(recovered){s.pending=recovered.pending||[];s.batch=recovered.batch||null}
+    try{s.recovery=JSON.parse(localStorage.getItem(key()+":recovery")||"null")}catch(_){}
+    s.applying=true;opening=true;
+    try{
+      const payload=M.decode(composed());
+      StudioEditor.open({id:data.studio_id,created_by:data.owner_id,teamId:data.id,name:payload.name,map:payload.map,...(data.published?{publish:{id:data.game_id}}:{})});
+      s.visible=M.encode(StudioEditor.game);
+    }finally{s.applying=false;opening=false}
+    const url=new URL(location.href);url.searchParams.delete("team");url.searchParams.set("teamProject",data.id);replaceUrl(url);
+    cacheOwner();connect();persist();render();
+  }
+  async function startSession(){
+    if(active()||!StudioEditor.isOpen())return;const g=StudioEditor.game;
+    try{
+      await refreshProjects();const existing=s.projects.find(p=>p.game_id===(g.publish?.id||studioProjectId(g.id)));
+      if(existing){await joinSession(existing.id);return}
+      status("Saving team project…");StudioEditor.save(true);
+      if(!await studioEnqueue(g))throw Error("Couldn't save private draft");
+      const data=await rpc("studio_team_start",{p_game:g.publish?.id||studioProjectId(g.id),p_document:M.encode(g)});
+      await attach(data);openPanel();await refreshProjects();
+    }catch(error){status(errorText(error))}
+  }
+  async function joinSession(id,token=false){
+    try{const data=await rpc(token?"studio_team_join":"studio_team_snapshot",token?{p_token:id}:{p_team:id});if(StudioEditor.isOpen()&&!active()&&StudioEditor.game.id!==data.studio_id&&StudioEditor.isDirty())StudioEditor.save(true);await attach(data);openPanel();await refreshProjects()}
+    catch(error){status(errorText(error));openPanel()}
+  }
+  async function onEditorOpen(g){
+    if(leaving)await leaving;
+    if(opening||active()||!s.user)return;await refreshProjects();
+    const project=s.projects.find(p=>p.game_id===(g.publish?.id||studioProjectId(g.id)));
+    if(project&&StudioEditor.game===g&&!active())await joinSession(project.id);
+  }
+  async function leaveSession(){
+    if(!active())return;capture();try{await flush()}catch(_){}persist();await releaseScript();const ch=s.channel;
+    s.epoch++;s.active=false;s.team=null;s.channel=null;s.server=null;s.visible=null;s.pending=[];s.batch=null;s.syncing=false;s.people=[];s.playing=null;
+    clearInterval(s.poll);clearTimeout(s.timer);if(ch){try{await s.sb.removeChannel(ch)}catch(_){}}
+    clearInterval(s.cameraTimer);s.cameras.clear();StudioTeamMarkers.clear();
+    const url=new URL(location.href);url.searchParams.delete("team");url.searchParams.delete("teamProject");replaceUrl(url);render();
+  }
+  function onEditorClose(){if(active()&&!leaving)leaving=leaveSession().finally(()=>{leaving=null})}
+  async function acquireScript(id){
+    if(!active())return true;
+    if(s.script===id)return true;
+    const request=++scriptRequest,epoch=s.epoch;
+    try{
+      await releaseScript(false);
+      await flush();const ok=await rpc("studio_team_lock",{p_team:s.team.id,p_node:id,p_client:CLIENT});
+      if(request!==scriptRequest||epoch!==s.epoch){if(ok&&active())await rpc("studio_team_lock",{p_team:s.team.id,p_node:id,p_client:CLIENT,p_release:true});return false}
+      if(!ok){status("This script is being edited by a teammate.");openPanel();return false}
+      s.script=id;
+      s.lease=setInterval(async()=>{try{if(!await rpc("studio_team_lock",{p_team:s.team.id,p_node:id,p_client:CLIENT}))throw Error("lease_lost")}
+        catch(_){StudioEditor.closeTeamScript?.();status("Script connection lost · reconnect before editing.")}},10000);return true;
+    }catch(error){status(errorText(error));return false}
+  }
+  async function releaseScript(cancel=true){
+    if(cancel)scriptRequest++;
+    clearInterval(s.lease);const id=s.script;s.script=null;
+    if(id&&active()){try{await flush();await rpc("studio_team_lock",{p_team:s.team.id,p_node:id,p_client:CLIENT,p_release:true})}catch(_){}}
+  }
+  async function teamTest(stop=false){
+    if(!active())return;
+    try{
+      await flush();const data=await rpc("studio_team_play",{p_team:s.team.id,p_stop:stop});s.team={...s.team,...data};wake();render();
+      if(stop){StudioEditor.stopPlay();s.playing=null;return}
+      if(StudioPlay.isPlaying())StudioEditor.stopPlay();s.playing=data.play.id;StudioEditor.startPlay(false,{...data.play,gameId:data.game_id,teamId:data.id});
+    }catch(error){status(errorText(error))}
+  }
+  async function refreshProjects(){if(!s.sb)return;try{s.projects=await rpc("studio_team_list")||[];window.dispatchEvent(new CustomEvent("studio-team-projects",{detail:s.projects}));render()}catch(_){}}
+  async function loadFriends(){
+    if(!s.user||!s.sb)return;
+    try{
+      const me=s.user.id,r=await s.sb.from("friendships").select("requester,addressee,status").or("requester.eq."+me+",addressee.eq."+me);
+      const ids=[...new Set((r.data||[]).filter(f=>f.status==="accepted").map(f=>f.requester===me?f.addressee:f.requester))];
+      const p=ids.length?await s.sb.from("player_profiles").select("id,username").in("id",ids):{data:[]};s.friends=p.data||[];render();
+    }catch(_){}
+  }
+  async function invite(user,remove=false){
+    if(!owner())return;
+    try{
+      const data=await rpc("studio_team_invite",{p_team:s.team.id,p_user:user,p_remove:remove});s.team={...s.team,...data};wake();render();
+      if(!remove){const ch=s.sb.channel("studio-user-"+user);ch.subscribe(code=>{if(code==="SUBSCRIBED"){ch.send({type:"broadcast",event:"invite",payload:{id:data.id,game:data.document.name,from:s.name}});setTimeout(()=>s.sb.removeChannel(ch),1500)}})}
+    }catch(error){status(errorText(error))}
+  }
+  function openPanel(){$("stTeamPanel").hidden=false;render()}
+  function closePanel(){$("stTeamPanel").hidden=true;render()}
+  function togglePanel(){if($("stTeamPanel").hidden){openPanel();refreshProjects();loadFriends()}else closePanel()}
+  function render(){
+    const panel=$("stTeamBody"),b=$("stTeam"),isOwner=owner();if(!panel)return;
+    b.classList.toggle("on",active());b.setAttribute("aria-expanded",String(!$("stTeamPanel").hidden));
+    b.querySelector("span").textContent=active()?"Team "+Math.max(1,new Set(s.people.map(p=>p.user_id)).size):"Team";$("stTeamDot").hidden=!active();
+    $("stTeamSub").textContent=s.status||(active()?(s.pending.length||s.batch?"Saving changes…":s.online?"All changes saved":"Reconnecting…"):"Team Create");
+    const button=(act,text,extra="",cls="")=>'<button type="button" class="rsBtn '+cls+'" data-team="'+act+'" '+extra+'>'+text+'</button>';
+    if(!active()){
+      panel.innerHTML=button("start","Enable Team Create",StudioEditor.isOpen()?"":"disabled","rsBtnPrimary stTeamStart")+'<div class="stTeamSection">Shared games</div>'+
+        (s.projects.map(p=>'<div class="stTeamFriend"><b>'+esc(p.name)+'</b>'+button("join","Open",'data-id="'+esc(p.id)+'"')+'</div>').join("")||'<div class="stTeamEmpty">No shared games.</div>');return;
     }
-    teams.sort((a, b) => a.game.localeCompare(b.game) || a.host.localeCompare(b.host));
-    state.teams = teams;
-    if (!state.active && $("stTeamPanel") && !$("stTeamPanel").hidden) renderPanel();
+    const play=s.team.play;
+    panel.innerHTML='<div class="stTeamSection">'+esc(s.visible?.name||"Team game")+'</div><div class="stTeamActions">'+button("test",play?"Join team test":"Start team test","","rsBtnPrimary")+
+      (play&&(isOwner||play.started_by===s.user.id)?button("stop-test","End test"):"")+'</div><div class="stTeamSection">Collaborators</div>'+(s.team.members||[]).map(p=>{
+        const on=s.people.some(x=>x.user_id===p.id),lock=s.locks.find(l=>l.user_id===p.id);
+        return '<div class="stTeamFriend"><div><b>'+esc(p.name)+'</b><small class="stTeamMemberState">'+(p.owner?'Owner · ':'')+(on?'Online':'Offline')+(lock?' · Editing script':'')+'</small></div><div>'+button("copy-user","ID",'data-id="'+esc(p.id)+'" title="Copy user ID"')+(isOwner&&!p.owner?button("remove","Remove",'data-id="'+esc(p.id)+'"'):"")+'</div></div>';
+      }).join("")+(isOwner?'<div class="stTeamActions">'+button("copy","Copy invite link")+'</div><div class="stTeamSection">Invite friends</div>'+s.friends.filter(f=>!s.team.members.some(m=>m.id===f.id)).map(f=>'<div class="stTeamFriend"><span>'+esc(f.username)+'</span>'+button("invite","Invite",'data-id="'+esc(f.id)+'"')+'</div>').join(""):"")+'<div class="stTeamActions">'+(s.recovery?button("recovery","Download recovery copy"):"")+button("leave","Leave session")+'</div>';
   }
-
-  function publishDirectory() {
-    const ch = state.directoryChannel;
-    if (!ch || !state.directoryReady || !state.active || !state.host) return;
-    try {
-      ch.track({
-        user_id: state.user ? state.user.id : "",
-        name: state.name || "Player",
-        host: true,
-        session: state.session,
-        game: state.gameName || "Team game",
-      });
-    } catch (_) {}
+  async function onSignedIn(user,name){
+    if(!user)return;if(s.user&&s.user.id!==user.id)await onSignedOut();s.user=user;s.name=name||"Player";s.sb=StudioAuth.client();if(!s.sb)return;
+    if(!s.invites){const ch=s.sb.channel("studio-user-"+user.id);s.invites=ch;ch.on("broadcast",{event:"invite"},({payload})=>{
+      if(!payload?.id)return;refreshProjects();const toast=$("stTeamToast");toast.hidden=false;
+      toast.innerHTML='<b>'+esc(payload.from)+'</b> invited you to '+esc(payload.game)+'<div class="stTeamToastBtns"><button class="rsBtn rsBtnPrimary" data-team-project="'+esc(payload.id)+'">Open game</button><button class="rsBtn" data-team-dismiss>Dismiss</button></div>';
+    });ch.subscribe()}
+    await refreshProjects();loadFriends();const params=new URLSearchParams(location.search);
+    if(params.get("team"))await joinSession(params.get("team"),true);else if(params.get("teamProject"))await joinSession(params.get("teamProject"));
   }
-
-  function joinDirectory() {
-    if (!state.sb || state.directoryChannel) return;
-    const ch = state.sb.channel("studio-team-directory", { config: { presence: { key: directoryKey() } } });
-    state.directoryChannel = ch;
-    state.directoryReady = false;
-    ch.on("presence", { event: "sync" }, readDirectory);
-    ch.subscribe(status => {
-      state.directoryReady = status === "SUBSCRIBED";
-      if (state.directoryReady) {
-        if (state.active && state.host) publishDirectory();
-        else {
-          try {
-            ch.track({ user_id: state.user ? state.user.id : "", name: state.name || "Player", host: false, session: "", game: "" });
-          } catch (_) {}
-        }
-        readDirectory();
-      } else if (!state.active && $("stTeamPanel") && !$("stTeamPanel").hidden) {
-        renderPanel();
-      }
-    });
-  }
-
-  function openTeamsHtml() {
-    if (!state.directoryReady) return '<div class="stTeamEmpty">Looking for open teams…</div>';
-    if (!state.teams.length) return '<div class="stTeamEmpty">No team is open right now. Start one, or ask a friend to start theirs.</div>';
-    return state.teams.map(t =>
-      '<div class="stTeamOpen"><div class="stTeamPerson"><i class="stTeamDot"></i><div><b>' + esc(t.game) + '</b><small>' + esc(t.host) + ' is hosting</small></div></div>'
-      + '<button type="button" class="rsBtn" data-team="join" data-session="' + esc(t.session) + '">Join</button></div>'
-    ).join("");
-  }
-
-  function renderPanel() {
-    const body = $("stTeamBody");
-    if (!body) return;
-    const sub = $("stTeamSub");
-    if (sub) sub.textContent = state.status || defaultSub();
-    updateButton();
-
-    if (!state.active) {
-      const canStart = !!(window.StudioEditor && StudioEditor.isOpen && StudioEditor.isOpen());
-      body.innerHTML =
-        '<div class="stTeamIntro"><b>Work together in real time.</b> Start a team for the game you have open, then invite friends. Their edits appear in your game live; the most recent edit wins if two people change the same thing.</div>'
-        + '<button type="button" class="rsBtn rsBtnPrimary stTeamStart" data-team="start"' + (canStart ? "" : " disabled") + '>Start Team Create</button>'
-        + (canStart ? "" : '<div class="stTeamEmpty">Open a game first, then start a team.</div>')
-        + '<div class="stTeamSection">Open teams</div>'
-        + openTeamsHtml()
-        + '<div class="stTeamSection">Friends</div>' + friendsHtml();
-      return;
+  async function onSignedOut(){await leaveSession();if(s.invites)s.sb?.removeChannel(s.invites);s.invites=null;s.user=null;s.sb=null;s.projects=[];window.dispatchEvent(new CustomEvent("studio-team-projects",{detail:[]}));closePanel()}
+  $("stTeam")?.addEventListener("click",togglePanel);$("stTeamClose")?.addEventListener("click",closePanel);
+  $("stTeamBody")?.addEventListener("click",async e=>{
+    const b=e.target.closest("[data-team]");if(!b)return;
+    switch(b.dataset.team){
+      case "start":await startSession();break;case "join":await joinSession(b.dataset.id);break;
+      case "leave":await leaveSession();StudioEditor.close(false);closePanel();break;
+      case "test":await teamTest();break;case "stop-test":await teamTest(true);break;
+      case "copy":try{const url=new URL("studio.html",location.href);url.searchParams.set("team",s.team.invite_token);await navigator.clipboard.writeText(url.href);status("Invite link copied.")}catch(_){status("Couldn't copy the invite link.")}break;
+      case "invite":await invite(b.dataset.id);break;case "remove":await invite(b.dataset.id,true);break;
+      case "copy-user":await navigator.clipboard.writeText(b.dataset.id);break;
+      case "recovery":{const url=URL.createObjectURL(new Blob([JSON.stringify(s.recovery,null,2)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="team-recovery.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);break;}
     }
-
-    const link = teamUrl(state.session);
-    const isHost = state.host;
-    const peopleHtml = people().map(p =>
-      '<div class="stTeamRow"><div class="stTeamPerson"><i class="stTeamDot"></i><div><b>' + esc(p.name) + '</b>'
-      + (p.host ? ' <small>Host</small>' : '') + (state.user && p.id === state.user.id ? ' <small>(you)</small>' : '')
-      + '</div></div></div>'
-    ).join("");
-
-    body.innerHTML =
-      '<div class="stTeamCard">'
-      + '<div class="stTeamPerson"><i class="stTeamDot"></i><div><b>' + (isHost ? "Live team" : "Joined team") + '</b><small>'
-      + (state.joining ? "Waiting for the host…" : "Edits sync automatically") + '</small></div></div>'
-      + '<div class="stTeamCode"><code title="' + esc(link) + '">' + esc(link) + '</code><button type="button" class="rsBtn" data-team="copy">Copy</button></div>'
-      + '</div>'
-      + '<div class="stTeamSection">People (' + Math.max(1, people().length) + ')</div>' + peopleHtml
-      + '<div class="stTeamActions">'
-      + '<button type="button" class="rsBtn" data-team="copy">Copy invite link</button>'
-      + '<button type="button" class="rsBtn rsBtnDanger" data-team="leave">' + (isHost ? "End team" : "Leave team") + '</button>'
-      + '</div>'
-      + '<div class="stTeamSection">Friends</div>'
-      + (isHost ? friendsHtml() : '<div class="stTeamEmpty">Only the host can invite more friends.</div>');
-  }
-
-  function readPresence() {
-    if (!state.channel) return;
-    let ps = {};
-    try { ps = state.channel.presenceState() || {}; } catch (_) {}
-    const byUser = new Map();
-    for (const key of Object.keys(ps)) {
-      for (const meta of ps[key] || []) {
-        const id = String((meta && meta.user_id) || "");
-        if (!id) continue;
-        const old = byUser.get(id) || { id, name: (meta && meta.name) || "Player", host: false };
-        if (meta && meta.name) old.name = meta.name;
-        old.host = old.host || !!(meta && meta.host);
-        byUser.set(id, old);
-      }
-    }
-    state.participants = [...byUser.values()].sort((a, b) => (b.host ? 1 : 0) - (a.host ? 1 : 0) || a.name.localeCompare(b.name));
-    if (state.participants.some(p => p.host)) state.sawHost = true;
-    if (state.guest && state.sawHost && !state.participants.some(p => p.host)) setStatus("The host disconnected. You can leave the team.", 0);
-    renderPanel();
-  }
-
-  function joinChannel() {
-    const sb = state.sb || (window.StudioAuth && StudioAuth.client && StudioAuth.client());
-    if (!sb || !state.session) return;
-    state.sb = sb;
-    state.ready = false;
-    const key = (state.user ? state.user.id : "guest") + ":" + TAB_ID;
-    const ch = sb.channel("studio-team-" + state.session, { config: { presence: { key }, broadcast: { self: false } } });
-    state.channel = ch;
-    ch.on("presence", { event: "sync" }, readPresence)
-      .on("broadcast", { event: "state" }, ({ payload }) => applyRemote(payload))
-      .on("broadcast", { event: "hello" }, () => { if (state.host) sendState(); })
-      .on("broadcast", { event: "end" }, () => { if (state.guest) hostEnded(); });
-    ch.subscribe(status => {
-      if (status === "SUBSCRIBED") {
-        state.ready = true;
-        try { ch.track({ user_id: state.user ? state.user.id : "", name: state.name || "Player", host: !!state.host }); } catch (_) {}
-        readPresence();
-        if (state.guest) ch.send({ type: "broadcast", event: "hello", payload: { user_id: state.user ? state.user.id : "" } });
-        if (state.host) sendState();
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        state.ready = false;
-        setStatus("Team connection lost. Try leaving and joining again.", 0);
-      }
-    });
-  }
-
-  function startSession() {
-    if (state.active) return;
-    if (!window.StudioEditor || !StudioEditor.isOpen || !StudioEditor.isOpen()) { setStatus("Open a game first.", 3000); return; }
-    const g = StudioEditor.game;
-    if (!g) return;
-    state.session = "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    state.host = true; state.guest = false; state.active = true; state.sawHost = true; state.joining = false;
-    state.gameName = g.name || "Team game";
-    state.participants = [];
-    joinChannel();
-    joinDirectory();
-    publishDirectory();
-    openPanel();
-    setStatus("Team started. Copy the link or invite a friend.", 6000);
-  }
-
-  function joinSession(session) {
-    if (!session) return;
-    if (state.active) cleanup();
-    if (!state.sb) state.sb = window.StudioAuth && StudioAuth.client && StudioAuth.client();
-    if (!state.sb) { setStatus("Sign in to join a team.", 0); return; }
-    state.session = session;
-    state.host = false; state.guest = true; state.active = true; state.sawHost = false; state.joining = true;
-    state.participants = [];
-    if (!window.StudioEditor || !StudioEditor.isOpen || !StudioEditor.isOpen()) {
-      const map = typeof studioBaseplateMap === "function" ? studioBaseplateMap() : { spawn: [0, 3, 0], parts: [] };
-      StudioEditor.open({ id: "team-" + session, name: "Joining team…", thumb: "", map });
-    }
-    joinChannel();
-    openPanel();
-    clearTimeout(state.joinTimer);
-    state.joinTimer = setTimeout(() => { if (state.active && state.joining) setStatus("Still waiting for the host. Make sure their Studio is open.", 0); }, 12000);
-  }
-
-  function applyRemote(payload) {
-    if (!payload || !payload.map) return;
-    clearTimeout(state.changeTimer);
-    clearTimeout(state.joinTimer);
-    state.applying = true;
-    try {
-      if (!window.StudioEditor || !StudioEditor.isOpen || !StudioEditor.isOpen()) {
-        StudioEditor.open({ id: "team-" + state.session, name: payload.name || "Team game", thumb: "", map: payload.map });
-      } else {
-        StudioEditor.applyRemoteGame(payload);
-      }
-      state.joining = false;
-      state.sawHost = true;
-      if (state.guest) setStatus("Synced", 1200);
-    } finally {
-      state.applying = false;
-    }
-    renderPanel();
-  }
-
-  function sendState() {
-    if (!state.active || !state.channel || !state.ready) return;
-    if (!window.StudioEditor || !StudioEditor.isOpen || !StudioEditor.isOpen()) return;
-    const g = StudioEditor.game;
-    if (!g) return;
-    try { state.channel.send({ type: "broadcast", event: "state", payload: { name: g.name, map: g.map } }); } catch (_) {}
-  }
-
-  function noteChange() {
-    if (!state.active || state.applying || !state.channel) return;
-    clearTimeout(state.changeTimer);
-    state.changeTimer = setTimeout(sendState, 450);
-  }
-
-  function sendEnd() {
-    if (!state.active || !state.channel || !state.ready) return;
-    try { state.channel.send({ type: "broadcast", event: "end", payload: {} }); } catch (_) {}
-  }
-
-  function cleanup() {
-    clearTimeout(state.changeTimer);
-    clearTimeout(state.joinTimer);
-    state.changeTimer = 0; state.joinTimer = 0;
-    if (state.host && state.directoryChannel) {
-      try { state.directoryChannel.untrack(); } catch (_) {}
-    }
-    state.active = false; state.host = false; state.guest = false; state.session = "";
-    state.ready = false; state.joining = false; state.participants = [];
-    const ch = state.channel;
-    state.channel = null;
-    if (ch) {
-      try { ch.untrack(); } catch (_) {}
-      try { if (state.sb) state.sb.removeChannel(ch); } catch (_) {}
-    }
-  }
-
-  function leaveSession() {
-    if (!state.active) return;
-    const wasGuest = state.guest;
-    if (state.host) sendEnd();
-    cleanup();
-    closePanel();
-    state.status = "";
-    if (wasGuest) { location.href = teamUrl(""); return; }
-    setStatus("Team ended.", 4000);
-  }
-
-  function hostEnded() {
-    if (!state.guest) return;
-    cleanup();
-    closePanel();
-    try { alert("The host ended the team."); } catch (_) {}
-    location.href = teamUrl("");
-  }
-
-  function onEditorClose() {
-    if (!state.active) return;
-    if (state.host) sendEnd();
-    cleanup();
-    closePanel();
-    state.status = "";
-  }
-
-  function copyInvite(silent) {
-    const link = teamUrl(state.session);
-    const done = () => { if (!silent) setStatus("Invite link copied.", 3000); };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(link).then(done, () => { try { prompt("Copy this invite link:", link); } catch (_) {} });
-    } else {
-      try { prompt("Copy this invite link:", link); } catch (_) {}
-    }
-  }
-
-  function sendInvite(friendId) {
-    if (!state.active || !state.host || !state.sb || !friendId) return;
-    const friend = state.friends.find(f => f.id === friendId);
-    copyInvite(true);
-    const ch = state.sb.channel("studio-user-" + friendId, { config: { broadcast: { self: false } } });
-    ch.subscribe(status => {
-      if (status === "SUBSCRIBED") {
-        try {
-          ch.send({ type: "broadcast", event: "invite", payload: { session: state.session, game: state.gameName || "Team game", from: state.name || "A friend" } });
-        } catch (_) {}
-        setTimeout(() => { try { state.sb.removeChannel(ch); } catch (_) {} }, 1800);
-      }
-    });
-    setStatus("Invite sent to @" + (friend ? friend.username : "friend") + " — the link is copied too.", 4000);
-  }
-
-  function loadFriends() {
-    if (!state.user || !state.sb) return;
-    state.friendsState = "loading";
-    renderPanel();
-    (async function () {
-      try {
-        const me = state.user.id;
-        const r = await state.sb.from("friendships").select("requester,addressee,status").or("requester.eq." + me + ",addressee.eq." + me);
-        if (r.error) throw r.error;
-        const ids = [...new Set((r.data || []).filter(f => f.status === "accepted").map(f => f.requester === me ? f.addressee : f.requester))];
-        state.friends = [];
-        if (ids.length) {
-          const p = await state.sb.from("player_profiles").select("id,username").in("id", ids);
-          if (!p.error) state.friends = (p.data || []).map(x => ({ id: x.id, username: x.username || "Player" }));
-        }
-        state.friendsState = "ok";
-      } catch (_) {
-        state.friendsState = "error";
-      }
-      renderPanel();
-    })();
-  }
-
-  function subscribeInvites() {
-    if (!state.user || !state.sb || state.inviteChannel) return;
-    const ch = state.sb.channel("studio-user-" + state.user.id, { config: { broadcast: { self: false } } });
-    ch.on("broadcast", { event: "invite" }, ({ payload }) => showInvite(payload));
-    ch.subscribe();
-    state.inviteChannel = ch;
-  }
-
-  function showInvite(payload) {
-    if (!payload || !payload.session) return;
-    if (state.active && state.session === payload.session) return;
-    state.pendingInvite = payload;
-    const toast = $("stTeamToast");
-    if (!toast) return;
-    toast.innerHTML = '<b>' + esc(payload.from || "A friend") + '</b> invited you to <b>' + esc(payload.game || "a game") + '</b>'
-      + '<div class="stTeamToastBtns"><button type="button" class="rsBtn rsBtnPrimary" data-team-toast="join">Join team</button>'
-      + '<button type="button" class="rsBtn" data-team-toast="dismiss">Dismiss</button></div>';
-    toast.hidden = false;
-    clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => { if (toast) toast.hidden = true; }, 30000);
-  }
-
-  function joinPending() {
-    const inv = state.pendingInvite;
-    if (!inv || !inv.session) return;
-    if (state.active && !confirm("Leave your current team and join this one?")) return;
-    if (!state.active && window.StudioEditor && StudioEditor.isOpen && StudioEditor.isOpen() && StudioEditor.isDirty && StudioEditor.isDirty()) {
-      if (!confirm("Leave this game without saving?")) return;
-    }
-    location.href = teamUrl(inv.session);
-  }
-
-  function onSignedIn(user, name) {
-    if (!user) return;
-    state.user = user;
-    state.name = name || (user.user_metadata && user.user_metadata.username) || "Player";
-    state.sb = window.StudioAuth && StudioAuth.client && StudioAuth.client();
-    if (!state.sb) return;
-    subscribeInvites();
-    joinDirectory();
-    loadFriends();
-    const params = new URLSearchParams(location.search);
-    const session = params.get("team");
-    if (session && !state.active) joinSession(session);
-    updateButton();
-  }
-
-  function onSignedOut() {
-    if (state.host) sendEnd();
-    cleanup();
-    if (state.inviteChannel) {
-      try { state.sb.removeChannel(state.inviteChannel); } catch (_) {}
-      state.inviteChannel = null;
-    }
-    if (state.directoryChannel) {
-      try { state.sb.removeChannel(state.directoryChannel); } catch (_) {}
-      state.directoryChannel = null;
-    }
-    state.directoryReady = false; state.teams = [];
-    state.user = null; state.name = ""; state.sb = null;
-    state.friends = []; state.friendsState = "idle"; state.pendingInvite = null;
-    closePanel();
-    const toast = $("stTeamToast");
-    if (toast) toast.hidden = true;
-    updateButton();
-  }
-
-  function init() {
-    const btn = $("stTeam");
-    if (btn) btn.addEventListener("click", e => { e.stopPropagation(); togglePanel(); });
-    const close = $("stTeamClose");
-    if (close) close.addEventListener("click", closePanel);
-    const body = $("stTeamBody");
-    if (body) body.addEventListener("click", e => {
-      const b = e.target.closest("[data-team]");
-      if (!b) return;
-      const act = b.dataset.team;
-      if (act === "start") startSession();
-      else if (act === "copy") copyInvite(false);
-      else if (act === "leave") leaveSession();
-      else if (act === "invite") sendInvite(b.dataset.id);
-      else if (act === "join") {
-        const value = String(b.dataset.session || "").trim();
-        if (!value) return;
-        if (window.StudioEditor && StudioEditor.isOpen && StudioEditor.isOpen() && StudioEditor.isDirty && StudioEditor.isDirty()
-            && !confirm("Replace this game with the team's game? Your local copy stays saved.")) return;
-        joinSession(value);
-      }
-    });
-    const toast = $("stTeamToast");
-    if (toast) toast.addEventListener("click", e => {
-      const b = e.target.closest("[data-team-toast]");
-      if (!b) return;
-      if (b.dataset.teamToast === "join") joinPending();
-      else toast.hidden = true;
-    });
-    document.addEventListener("pointerdown", e => {
-      const p = $("stTeamPanel");
-      if (!p || p.hidden) return;
-      if (e.target.closest("#stTeamPanel") || e.target.closest("#stTeam")) return;
-      closePanel();
-    });
-    window.addEventListener("keydown", e => {
-      const p = $("stTeamPanel");
-      if (e.key === "Escape" && p && !p.hidden) { e.stopPropagation(); closePanel(); }
-    }, true);
-    if (window.StudioAuth && StudioAuth.user && StudioAuth.user()) onSignedIn(StudioAuth.user(), StudioAuth.name && StudioAuth.name());
-  }
-
-  init();
-
-  return {
-    init,
-    onSignedIn,
-    onSignedOut,
-    onEditorClose,
-    noteChange,
-    isActive,
-    isGuest,
-    isApplying,
-    shouldBlockSave,
-    startSession,
-    leaveSession,
-    togglePanel,
-  };
+  });
+  $("stTeamToast")?.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;$("stTeamToast").hidden=true;if(b.dataset.teamProject)joinSession(b.dataset.teamProject)});
+  document.addEventListener("pointerdown",e=>{pointerDown=true;if(!$("stTeamPanel").hidden&&!e.target.closest('#stTeamPanel,#stTeam'))closePanel()},true);
+  window.addEventListener("pointerup",()=>{pointerDown=false;setTimeout(paintRemote,0)},true);
+  window.addEventListener("pointercancel",()=>{pointerDown=false},true);
+  document.addEventListener("focusout",()=>setTimeout(paintRemote,0));window.addEventListener("online",()=>sync());
+  window.addEventListener("beforeunload",()=>{capture();persist()});
+  return {onSignedIn,onSignedOut,onEditorOpen,onEditorClose,noteChange,isActive:active,isGuest:()=>active()&&!owner(),shouldBlockSave:active,isApplying:()=>s.applying,
+    startSession,joinSession,leaveSession,togglePanel,flush,refreshProjects,finishEdit:()=>{if(active()){capture();const last=s.undo.at(-1);if(last)last.time=0;}},undo:()=>history(),redo:()=>history(true),canUndo:()=>!!s.undo.length,canRedo:()=>!!s.redo.length,
+    acquireScript,releaseScript,teamTest,gameId:()=>active()?s.team.game_id:"",canPublish:()=>!active()||owner(),
+    info:()=>({active:active(),online:s.online,id:s.team?.id,revision:s.team?.revision,pending:s.pending.length+(s.batch?.ops.length||0),status:s.status,cameras:s.cameras.size,members:s.team?.members.length})};
 })();
-window.StudioTeam = StudioTeam;
+window.StudioTeam=StudioTeam;

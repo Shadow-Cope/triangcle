@@ -1,4 +1,7 @@
 use serde_json::{json, Value};
+mod assembly;
+mod rig;
+mod team_runtime;
 use std::{
     collections::HashMap,
     env, fs,
@@ -32,6 +35,7 @@ struct Player {
 
 #[derive(Default)]
 struct PlayerDetails {
+    team_room: Option<String>,
     name: String,
     colors: Option<Value>,
     items: Option<Value>,
@@ -148,6 +152,16 @@ fn serve_http(
             head,
         );
     }
+    if decoded == "/team-runtime" || decoded == "/game-runtime" {
+        return response(
+            stream,
+            200,
+            "OK",
+            &[("Content-Type", "application/json")],
+            br#"{"available":true,"protocol":1}"#,
+            head,
+        );
+    }
     let requested = if decoded == "/" {
         "index.html"
     } else {
@@ -238,7 +252,13 @@ fn public_path(requested: &str) -> Option<PathBuf> {
     };
     if !matches!(
         first,
-        "index.html" | "download.html" | "studio.html" | "studio-docs.html" | "css" | "js" | "assets"
+        "index.html"
+            | "download.html"
+            | "studio.html"
+            | "studio-docs.html"
+            | "css"
+            | "js"
+            | "assets"
     ) {
         return None;
     }
@@ -323,7 +343,11 @@ fn upgrade(
 fn spawn_writer(mut socket: TcpStream, inbox: Receiver<Vec<u8>>) {
     thread::spawn(move || {
         for frame in inbox {
-            if socket.write_all(&frame).and_then(|()| socket.flush()).is_err() {
+            if socket
+                .write_all(&frame)
+                .and_then(|()| socket.flush())
+                .is_err()
+            {
                 let _ = socket.shutdown(Shutdown::Both);
                 break;
             }
@@ -443,6 +467,14 @@ fn process_message(player: &Player, players: &Players, data: &[u8]) {
     let Some(kind) = message.get("t").and_then(Value::as_str).map(str::to_string) else {
         return;
     };
+    if kind == "teamJoin" || kind == "gameJoin" {
+        team_runtime::join(player, &message);
+        return;
+    }
+    if player.details.lock().unwrap().team_room.is_some() {
+        team_runtime::message(player, message);
+        return;
+    }
     if kind == "join" {
         if player.joined.swap(true, Ordering::Relaxed) {
             return;
@@ -456,7 +488,11 @@ fn process_message(player: &Player, players: &Players, data: &[u8]) {
             .lock()
             .unwrap()
             .values()
-            .filter(|other| other.id != player.id && other.joined.load(Ordering::Relaxed))
+            .filter(|other| {
+                other.id != player.id
+                    && other.joined.load(Ordering::Relaxed)
+                    && other.details.lock().unwrap().team_room.is_none()
+            })
             .map(player_json)
             .collect();
         send_json(
@@ -598,7 +634,11 @@ fn broadcast(players: &Players, sender: &str, value: &Value) {
         .lock()
         .unwrap()
         .values()
-        .filter(|player| player.id != sender && player.joined.load(Ordering::Relaxed))
+        .filter(|player| {
+            player.id != sender
+                && player.joined.load(Ordering::Relaxed)
+                && player.details.lock().unwrap().team_room.is_none()
+        })
         .cloned()
         .collect();
     for player in recipients {
@@ -614,7 +654,11 @@ fn close_with(player: &Player, code: u16) {
 /// is full or the writer has stopped, the connection is dropped rather than
 /// making the sender wait.
 fn enqueue(player: &Player, opcode: u8, payload: &[u8]) {
-    if player.outbox.try_send(frame_bytes(opcode, payload)).is_err() {
+    if player
+        .outbox
+        .try_send(frame_bytes(opcode, payload))
+        .is_err()
+    {
         let _ = player.socket.shutdown(Shutdown::Both);
     }
 }
@@ -638,8 +682,12 @@ fn frame_bytes(opcode: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 fn remove_player(player: &Player, players: &Players) {
+    let team = player.details.lock().unwrap().team_room.is_some();
+    if team {
+        team_runtime::leave(player);
+    }
     let removed = players.lock().unwrap().remove(&player.id).is_some();
-    if removed && player.joined.load(Ordering::Relaxed) {
+    if !team && removed && player.joined.load(Ordering::Relaxed) {
         broadcast(players, &player.id, &json!({"t":"leave","id":player.id}));
     }
 }

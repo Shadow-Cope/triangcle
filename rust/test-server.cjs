@@ -4,7 +4,7 @@ const net = require("node:net");
 const path = require("node:path");
 
 const root = path.join(__dirname,"..");
-const exe = path.join(__dirname,"triancle-server","target","debug","triancle-server.exe");
+const exe = process.env.TRIANCLE_TEST_SERVER_EXE || path.join(__dirname,"triancle-server","target","debug","triancle-server.exe");
 const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function freePort() {
   const server=net.createServer();

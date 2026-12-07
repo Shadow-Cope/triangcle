@@ -15,7 +15,14 @@
     "test:images:browser": "node tests/images-browser.cjs",
     "test:platform-fees:db": "node tests/platform-fees-db.cjs",
     "test:studio-ui:browser": "node tests/studio-ui-browser.cjs",
-    "test:ui-child-scaling:browser": "node tests/ui-child-scaling-browser.cjs"
+    "test:ui-child-scaling:browser": "node tests/ui-child-scaling-browser.cjs",
+    "test:team:db": "node tests/team-create-db.cjs",
+    "test:team:browser": "node tests/team-create-browser.cjs",
+    "test:joints:browser": "node tests/studio-joints-browser.cjs",
+    "test:parenting:browser": "node tests/studio-parenting-browser.cjs",
+    "test:blocks:browser": "node tests/studio-blocks-browser.cjs",
+    "test:server-runtime:db": "node tests/server-runtime-db.cjs",
+    "test:server-runtime:browser": "node tests/team-create-browser.cjs"
   },
   "engines": { "node": ">=18" }
 }
