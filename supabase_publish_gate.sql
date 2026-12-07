@@ -27,7 +27,7 @@ create policy custom_games_update_own on public.custom_games
 
 create or replace function public.update_studio_game_details(p_id text, p_name text, p_owner_name text,
   p_description text, p_max_players integer, p_icon text default null)
-returns jsonb language plpgsql security definer set search_path = public as $$
+returns jsonb language plpgsql set search_path = public as $$
 declare v public.studio_games;
 begin
   if auth.uid() is null then raise exception 'not_logged_in'; end if;
