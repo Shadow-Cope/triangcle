@@ -86,9 +86,13 @@ begin
     max_players = p_max_players, icon = coalesce(p_icon, icon)
     where id = p_id and created_by = auth.uid() returning * into v;
   if v.id is null then raise exception 'game_not_owned'; end if;
-  update public.custom_games set name = v.name, owner_name = v.owner_name, description = v.description,
-    max_players = v.max_players, icon = v.icon, updated_at = now()
-    where id = p_id and created_by = auth.uid();
+  -- Private drafts can always be renamed; public details need Alpha Publisher.
+  if exists(select 1 from public.custom_games where id = p_id) then
+    if not public.can_publish() then raise exception 'alpha_publisher_required'; end if;
+    update public.custom_games set name = v.name, owner_name = v.owner_name, description = v.description,
+      max_players = v.max_players, icon = v.icon, updated_at = now()
+      where id = p_id and created_by = auth.uid();
+  end if;
   return to_jsonb(v) - 'map';
 end $$;
 revoke all on function public.update_studio_game_details(text, text, text, text, integer, text) from public, anon, authenticated;

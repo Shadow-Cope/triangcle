@@ -5,8 +5,8 @@ There are two apps built from the same Tauri shell:
 - **Triancle** - the website in its own window. It tells the site "you're in the app", which unlocks the Play button,
   and it opens `triancle://join/<gameId>` links - that's how the website's Play button launches a game here.
 - **Triancle Studio** - opens `studio.html` (the game maker) with its own installer, app id and
-  `triancle-studio://` links. It signs in with a normal Triancle account and only opens for players with the
-  **Alpha Publisher** badge. The Studio build is selected with the `studio` Cargo feature and
+  `triancle-studio://` links. It signs in with a normal Triancle account and is open to every account;
+  publishing a game needs the **Alpha Publisher** badge. The Studio build is selected with the `studio` Cargo feature and
   `src-tauri/tauri.studio.conf.json`.
 
 ## One-time setup

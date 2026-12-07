@@ -4498,7 +4498,7 @@ const StudioEditor = (function () {
     return studioProjectId(studioId);
   }
 
-  function publish() {
+  async function publish() {
     if (!game) return;
     if (window.StudioTeam && !StudioTeam.canPublish()) {
       StudioUI.dialog({ title: "Publish", body: "Only the game owner can publish this project." }); return;
@@ -4509,6 +4509,17 @@ const StudioEditor = (function () {
       StudioUI.dialog({
         title: "Publish to Triancle",
         body: `<div class="rsAbout">Publishing uses your Triancle account. Sign in to Studio first, then try again.</div>`,
+      });
+      return;
+    }
+    const allowed = typeof StudioAuth.canPublish === "function" ? await StudioAuth.canPublish(user) : true;
+    if (!allowed) {
+      const checkFailed = typeof StudioAuth.badgeError === "function" && StudioAuth.badgeError();
+      StudioUI.dialog({
+        title: "Publish to Triancle",
+        body: `<div class="rsAbout">${checkFailed
+          ? "We couldn't check your Alpha Publisher badge. Check your connection and try again."
+          : "Publishing to Triancle requires the <b>Alpha Publisher</b> badge. You can keep building and saving your game privately. Apply for the badge on the Triancle Discord server."}</div>`,
       });
       return;
     }
@@ -4578,7 +4589,9 @@ const StudioEditor = (function () {
       }
       setTimeout(() => StudioUI.close(), basicOnly ? 3200 : 1100);
     } catch (e) {
-      if (msg) { msg.className = "rsAbout"; msg.textContent = "Couldn't publish: " + (e && e.message ? e.message : e); }
+      const text = e && e.message ? e.message : String(e);
+      const denied = /row-level security|violates row|permission denied|alpha_publisher|not authorized/i.test(text);
+      if (msg) { msg.className = "rsAbout"; msg.textContent = denied ? "Couldn't publish: the Alpha Publisher badge is required." : "Couldn't publish: " + text; }
     }
   }
 

@@ -14,6 +14,12 @@
 
   window.__PLAYTEST__ = params.get("playtest") === "1";
 
+  // crypto.randomUUID is missing on insecure origins and older WebViews.
+  function previewId() {
+    try { if (window.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID(); } catch (_) {}
+    return "p-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  }
+
   function tell(action, extra) {
     try {
       if (window.parent && window.parent !== window) {
@@ -70,7 +76,7 @@
     {
       CFG.ROOM = curGame.room;
       NET.interval = 1 / CFG.NET_SEND_HZ;
-      TriancleTeamRuntime.start(teamTest || {preview:true,previewId:crypto.randomUUID(),gameId:data.gameId,map});
+      TriancleTeamRuntime.start(teamTest || {preview:true,previewId:previewId(),gameId:data.gameId,map});
     }
   };
 

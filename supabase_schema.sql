@@ -203,6 +203,13 @@ returns boolean language sql stable security definer set search_path = public as
   );
 $$;
 
+-- Studio is open to every account; publishing a public game needs Alpha Publisher.
+create or replace function public.can_publish()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.is_staff()
+      or exists (select 1 from badges where user_id = auth.uid() and badge = 'alpha');
+$$;
+
 create or replace function public.wallet_add(p_user uuid, p_delta bigint)
 returns bigint language plpgsql security definer set search_path = public as $$
 declare v bigint;
@@ -339,9 +346,9 @@ create policy game_settings_update_staff on game_settings for update to authenti
 drop policy if exists custom_games_read on custom_games;
 create policy custom_games_read on custom_games for select using (true);
 drop policy if exists custom_games_insert_own on custom_games;
-create policy custom_games_insert_own on custom_games for insert to authenticated with check (created_by = auth.uid());
+create policy custom_games_insert_own on custom_games for insert to authenticated with check (created_by = auth.uid() and can_publish());
 drop policy if exists custom_games_update_own on custom_games;
-create policy custom_games_update_own on custom_games for update to authenticated using (created_by = auth.uid() or is_staff()) with check (created_by = auth.uid() or is_staff());
+create policy custom_games_update_own on custom_games for update to authenticated using ((created_by = auth.uid() or is_staff()) and can_publish()) with check ((created_by = auth.uid() or is_staff()) and can_publish());
 drop policy if exists custom_games_delete_own on custom_games;
 create policy custom_games_delete_own on custom_games for delete to authenticated using (created_by = auth.uid() or is_staff());
 

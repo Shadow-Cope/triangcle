@@ -139,24 +139,6 @@ fn admit(message: &Value) -> Result<Admission, String> {
             100,
         )
     } else if message["preview"] == true {
-        // The Studio gate must also be enforced here: ordinary players cannot
-        // upload executable preview maps by bypassing the editor UI.
-        let badges: Vec<Value> = client()
-            .get(format!("{url}/rest/v1/badges"))
-            .header("apikey", &key)
-            .bearer_auth(token)
-            .query(&[
-                ("select", "badge"),
-                ("user_id", &format!("eq.{id}")),
-                ("badge", "eq.alpha"),
-            ])
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.json())
-            .unwrap_or_default();
-        if !badges.iter().any(|b| b["badge"] == "alpha") {
-            return Err("Alpha Publisher access is required for server previews.".into());
-        }
         let preview = message["previewId"]
             .as_str()
             .filter(|s| s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))

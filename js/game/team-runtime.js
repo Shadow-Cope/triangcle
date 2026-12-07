@@ -3,10 +3,22 @@
 /* Published games and Studio previews use an authenticated Rust simulation.
    LocalScripts still run locally; Script objects run once in the server room. */
 const TriancleTeamRuntime = (() => {
-  let socket=null, options=null, stopped=false, reconnect=0, applying=false;
+  let socket=null, options=null, stopped=false, reconnect=0, applying=false, connected=false, connectTimer=0;
   const rows=new Map(), ui=new Map();let lightsSignature="", outbound=[];
-  function send(value){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(value));else if(outbound.length<64)outbound.push(value)}
+  function send(value){if(stopped)return;if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(value));else if(outbound.length<64)outbound.push(value)}
   function event(kind,name){if(!options||applying)return;send({t:"teamEvent",kind,name:String(name??"")})}
+  function hasServerScripts(){
+    try{return !!options?.map&&InstanceTree.nodes(options.map).some(n=>n.class==="Script"&&!n.plugin)}catch(_){return false}
+  }
+  function goLocal(){
+    if(stopped)return;
+    stopped=true;clearTimeout(reconnect);clearTimeout(connectTimer);
+    try{socket?.close()}catch(_){}
+    socket=null;outbound=[];
+    NET.mode="local";NET.ws=null;NET.id=null;NET.status="local";
+    window.__SERVER_RUNTIME__=false;
+    if(hasServerScripts())fxToast("Simulation server offline · server scripts are paused.");
+  }
   function applyAction(action,persistent=false){
     if(action.userId&&action.userId!==scriptingUserId())return;
     const key=action.kind+":"+JSON.stringify(action.args?.slice(0,action.kind==="guiProp"?2:1)||[]),sig=JSON.stringify(action);
@@ -73,11 +85,17 @@ const TriancleTeamRuntime = (() => {
   }
   async function connect(){
     if(stopped)return;
-    const session=await getSB()?.auth.getSession(),token=session?.data?.session?.access_token;
-    if(!token){fxToast("Sign in to run server scripts.");return}
+    const preview=!!options?.preview;
+    let token="";
+    try{const session=await getSB()?.auth.getSession();token=session?.data?.session?.access_token||""}catch(_){}
+    if(stopped)return;
+    if(!token){if(preview)goLocal();else fxToast("Sign in to run server scripts.");return}
     const url=CFG.TEAM_SERVER_URL||CFG.SERVER_URL||((location.protocol==="https:"?"wss://":"ws://")+location.host);
-    socket=new WebSocket(url);NET.mode="runtime";NET.ws=socket;NET.status="connecting…";
+    try{socket=new WebSocket(url)}catch(_){socket=null;if(preview)goLocal();else fxToast("Can't reach the simulation server.");return}
+    NET.mode="runtime";NET.ws=socket;NET.status="connecting…";
     socket.onopen=()=>{
+      clearTimeout(connectTimer);
+      if(preview)connectTimer=setTimeout(()=>{if(!connected)goLocal()},6000);
       send(options.teamId?{t:"teamJoin",teamId:options.teamId,playId:options.id,token,colors:myColors,items:WEAR.mine}:
         {t:"gameJoin",gameId:options.gameId,preview:!!options.preview,previewId:options.previewId,map:options.preview?options.map:undefined,token,colors:myColors,items:WEAR.mine});
     };
@@ -85,14 +103,14 @@ const TriancleTeamRuntime = (() => {
       let packet;try{packet=JSON.parse(ev.data)}catch(_){return}
       if(packet.t==="teamState")applyState(packet);
       else if(packet.t==="teamPlayer")applyPlayer(packet);
-      else if(packet.t==="teamError"){stopped=true;fxToast(packet.message);console.warn("[Triancle server]",packet.message)}
+      else if(packet.t==="teamError"){console.warn("[Triancle server]",packet.message);if(preview)goLocal();else{stopped=true;fxToast(packet.message)}}
       else if(packet.t==="teamLog"){console.warn("[Server script]",packet.message);fxToast("A server script failed. Check the console.")}
-      else{if(packet.t==="welcome"){NET.status="online";NET.lastSig="";NET.idle=1;for(const value of outbound.splice(0))send(value)}onNetMessage(packet)}
+      else{if(packet.t==="welcome"){clearTimeout(connectTimer);connected=true;NET.status="online";NET.lastSig="";NET.idle=1;for(const value of outbound.splice(0))send(value)}onNetMessage(packet)}
     };
-    socket.onclose=()=>{NET.status="offline · reconnecting";NET.id=null;for(const id of Array.from(players.keys()))if(id!=="me")removePlayer(id);if(!stopped)reconnect=setTimeout(connect,1800)};
-    socket.onerror=()=>{if(!stopped)fxToast("Can't reach the simulation server.")};
+    socket.onclose=()=>{clearTimeout(connectTimer);if(stopped)return;if(preview&&!connected){goLocal();return}NET.status="offline · reconnecting";NET.id=null;for(const id of Array.from(players.keys()))if(id!=="me")removePlayer(id);reconnect=setTimeout(connect,1800)};
+    socket.onerror=()=>{clearTimeout(connectTimer);if(stopped)return;if(preview&&!connected)goLocal();else fxToast("Can't reach the simulation server.")};
   }
-  function start(value){options=value;window.__SERVER_RUNTIME__=true;stopped=false;for(const [name] of PART_MESHES)rows.set(name,"");connect()}
+  function start(value){options=value;window.__SERVER_RUNTIME__=true;stopped=false;connected=false;clearTimeout(connectTimer);outbound=[];for(const [name] of PART_MESHES)rows.set(name,"");connect()}
   document.addEventListener("click",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name],.ggScreen[data-name]');if(el)event("click",el.dataset.name)},true);
   document.addEventListener("mouseover",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name]');if(el&&!el.contains(e.relatedTarget))event("hover",el.dataset.name)},true);
   document.addEventListener("scroll",e=>{if(!options)return;const el=e.target.closest?.('.ggObj[data-name]');if(el)event("scroll",el.dataset.name)},true);

@@ -12,8 +12,16 @@ alter table custom_games add column if not exists created_by   uuid references a
 create index if not exists custom_games_created_by_idx on custom_games (created_by);
 create index if not exists custom_games_updated_at_idx on custom_games (updated_at desc);
 
--- everyone can read the published list; authors manage their own rows
+-- everyone can read the published list; only Alpha Publishers manage rows
 alter table custom_games enable row level security;
+
+-- Studio is open to every account, but uploading a public game needs the
+-- Alpha Publisher badge. Owners/staff keep access for moderation.
+create or replace function public.can_publish()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.is_staff()
+      or exists (select 1 from badges where user_id = auth.uid() and badge = 'alpha');
+$$;
 
 drop policy if exists custom_games_read on custom_games;
 create policy custom_games_read on custom_games
@@ -22,13 +30,13 @@ create policy custom_games_read on custom_games
 drop policy if exists custom_games_insert_own on custom_games;
 create policy custom_games_insert_own on custom_games
   for insert to authenticated
-  with check (created_by = auth.uid());
+  with check (created_by = auth.uid() and public.can_publish());
 
 drop policy if exists custom_games_update_own on custom_games;
 create policy custom_games_update_own on custom_games
   for update to authenticated
-  using (created_by = auth.uid() or public.is_staff())
-  with check (created_by = auth.uid() or public.is_staff());
+  using ((created_by = auth.uid() or public.is_staff()) and public.can_publish())
+  with check ((created_by = auth.uid() or public.is_staff()) and public.can_publish());
 
 drop policy if exists custom_games_delete_own on custom_games;
 create policy custom_games_delete_own on custom_games

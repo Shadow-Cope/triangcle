@@ -70,13 +70,6 @@ button { cursor: pointer; }
 .stAuthGo:disabled { opacity: .6; cursor: default; }
 .stAuthLink { display: block; margin-top: 15px; text-align: center; color: #86bdf5; font-size: 11.5px; text-decoration: none; }
 .stAuthLink:hover { text-decoration: underline; }
-.stGateBadge { width: 76px; height: 76px; margin: 0 auto 14px; display: block; }
-#stGate h1, #stGate p { text-align: center; }
-#stGate p { margin-bottom: 10px; }
-.stAuthWho { color: #858585; font-size: 11.5px; }
-.stAuthRow { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
-.stAuthGhost { height: 32px; padding: 0 16px; border: 1px solid #464646; border-radius: 4px; background: #2c2c2c; color: #e0e0e0; font-size: 12px; }
-.stAuthGhost:hover { background: #383838; }
 
 /* =====================================================================
    HOME

@@ -6304,7 +6304,7 @@ async function friendAct(kind, id) {
 /* ---- badges: given out only by the Owner (enforced in Supabase, see supabase_schema.sql) ---- */
 const BADGES = { owner: "Owner", admin: "Admin", mod: "Moderator", ugc: "Official UGC Creator", bugfinder: "Bug Finder", alpha: "Alpha Publisher" };
 const BADGE_ORDER = ["owner", "admin", "mod", "ugc", "bugfinder", "alpha"];
-const BADGE_PERMS = { owner: { can_ugc: true, can_edit_items: true }, ugc: { can_ugc: true }, alpha: { can_studio: true, can_publish: true } };   // what each badge lets you do
+const BADGE_PERMS = { owner: { can_ugc: true, can_edit_items: true, can_publish: true }, ugc: { can_ugc: true }, alpha: { can_publish: true } };   // what each badge lets you do
 const BADGE_BUILTIN = BADGE_ORDER.slice();
 const BADGE_COLOR = { owner: "#ffd23f", admin: "#ff5d5d", mod: "#4aa8ff", ugc: "#b879ff", bugfinder: "#4be08a", alpha: "#ff9a20" };   // name tag colour per badge
 const badgeColor = k => BADGE_COLOR[k] || ("hsl(" + badgeHueValue(k) + ",80%,62%)");

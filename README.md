@@ -211,14 +211,14 @@ Studio is a second desktop app for making games. `studio.html` is its own page, 
 while you're building. The documentation lives at `studio-docs.html`; Studio links to it from the top bar,
 the Home sidebar and **Help > Studio documentation**.
 
-**Access:** you must sign in with a normal Triancle account (accounts are still created on the main website).
-Only players with the **Alpha Publisher** badge can open Studio:
+**Access:** sign in with a normal Triancle account (accounts are still created on the main website).
+Every account can open Studio, build and save games privately. Uploading a game to Triancle requires the
+**Alpha Publisher** badge:
 
-> You need alpha publisher to use Triancle Studio, submit creations on the discord server to apply for alpha publisher
-
-The badge is a built-in badge (`alpha`, `assets/badges/alpha.png`), so it appears in the Owners' badge buttons,
-the Players filter and profiles. The Owner grants it from **Owner tab > player row > Alpha Publisher**. The badge
-also carries `can_publish` for future publishing tools.
+- The badge is a built-in badge (`alpha`, `assets/badges/alpha.png`), so it appears in the Owners' badge buttons,
+  the Players filter and profiles. The Owner grants it from **Owner tab > player row > Alpha Publisher**.
+- The badge gates publishing in the editor and in Supabase (`public.can_publish()`), so a non-publisher cannot
+  upload a game by bypassing the Studio UI.
 
 The first version has:
 
@@ -360,11 +360,12 @@ The first version has:
     The editor keeps its normal layout while you play; only the viewport is replaced by the game.
     The playtest reuses the Supabase session you signed in to Studio with, so it wears your real profile:
     body colours, face and the shirt/pants/accessories you have equipped (`player_profiles.body_colors`
-    plus `ugc_inventory`). Chat, the home screen and multiplayer are skipped (`NET.status = offline`);
-    the map is handed to the game through `sessionStorage` (`triangle_studio_playtest`), and the two pages
+    plus `ugc_inventory`). The playtest runs in a private authoritative room when the simulation server is
+    reachable; on a static-only local server it falls back to local play and leaves server `Script`s paused.
+    The map is handed to the game through `sessionStorage` (`triangle_studio_playtest`), and the two pages
     talk with `postMessage`.
 
-Code: `css/studio.css`, `js/studio/auth.js` (sign-in + Alpha Publisher gate), `js/studio/team.js` (Team Create),
+Code: `css/studio.css`, `js/studio/auth.js` (sign-in + Alpha Publisher publishing check), `js/studio/team.js` (Team Create),
 `js/studio/store.js` (saved games), `js/studio/ui.js` (Studio dialogs), `js/studio/editor.js` (Three.js viewport/camera/tools/panels),
 `js/studio/play.js` (embeds the real game for play tests), `js/studio/menu.js` (home screen),
 `js/core/playtest.js` (the `?playtest=1` boot that skips accounts/home/multiplayer). The game part rows match the
@@ -419,12 +420,13 @@ Studio saves games privately to your account, with a local cache for offline wor
 makes it available in **Create** without publishing. Publishing explicitly updates its public playable map.
 
 1. Run `supabase_publish.sql` once in the Supabase SQL editor. It adds `description`, `max_players`,
-   `updated_at` and `created_by` to `custom_games`, adds policies so players can publish and update only
-   their own games, and (one time) deletes every game published so far. Remove the last `delete from
-   custom_games;` line after running it, or re-running the file would wipe the new games too.
-2. In Studio, sign in (Alpha Publisher, as before), open a game and use **File > Publish to Triancle…**.
-   You get a name, a description and **max players per server** (1-100). Publishing again from the same
-   Studio game updates the same row instead of making a duplicate.
+   `updated_at` and `created_by` to `custom_games`, adds policies so only Alpha Publishers can publish and
+   update their own games, and (one time) deletes every game published so far. Remove the last `delete from
+   custom_games;` line after running it, or re-running the file would wipe the new games too. On an existing
+   database, run `supabase_publish_gate.sql` instead to update the policies without touching the games.
+2. In Studio, sign in, open a game and use **File > Publish to Triancle…** (the **Alpha Publisher** badge is
+   required for this step). You get a name, a description and **max players per server** (1-100). Publishing
+   again from the same Studio game updates the same row instead of making a duplicate.
 3. The website lists it with the other games; the game page shows the description and "1 – N" players.
    When a server is already at the cap, a joining player is sent back with "This server is full".
 4. **Create** in the navigation and account menu lists everything you published. Pick a card to edit the

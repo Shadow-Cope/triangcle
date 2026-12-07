@@ -1,18 +1,24 @@
 "use strict";
 
 /* =====================================================================
-   Triancle Studio - sign in + Alpha Publisher gate
+   Triancle Studio - sign in
    Accounts are created on the main Triancle website; Studio only signs in.
+   Every account can use Studio. The Alpha Publisher badge is checked only
+   when publishing, both here and in Supabase.
    ===================================================================== */
 const StudioAuth = (function () {
   const $ = id => document.getElementById(id);
   const ALPHA_BADGE = "alpha";
+  const OWNER_BADGE = "owner";
   const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 
   let sb = null;
   let busy = false;
   let currentUser = null;
   let currentName = "";
+  let currentBadges = [];
+  let badgesChecked = false;
+  let badgeError = false;
 
   function client() {
     if (sb) return sb;
@@ -27,7 +33,6 @@ const StudioAuth = (function () {
   function setState(which) {
     $("stAuthLoading").hidden = which !== "loading";
     $("stLoginForm").hidden = which !== "login";
-    $("stGate").hidden = which !== "gate";
     $("stAuth").hidden = which === "open";
     $("stMenu").hidden = which !== "open";
   }
@@ -44,21 +49,42 @@ const StudioAuth = (function () {
     setTimeout(() => $("stLoginUser").focus(), 30);
   }
 
-  function showGate(options) {
-    const opt = options || {};
-    setState("gate");
-    $("stGateText").textContent = opt.text || "You need alpha publisher to use Triancle Studio, submit creations on the discord server to apply for alpha publisher";
-    $("stGateWho").textContent = currentName ? "Signed in as " + currentName : "";
-    $("stGateRetry").hidden = !opt.retry;
+  function hasAlpha() {
+    return currentBadges.includes(ALPHA_BADGE) || currentBadges.includes(OWNER_BADGE);
+  }
+
+  async function refreshBadges(user) {
+    const u = user || currentUser;
+    if (!sb || !u) { currentBadges = []; badgesChecked = true; badgeError = false; return false; }
+    try {
+      const r = await sb.from("badges").select("badge").eq("user_id", u.id);
+      if (r.error) throw r.error;
+      currentBadges = (r.data || []).map(row => row.badge);
+      badgesChecked = true;
+      badgeError = false;
+      return true;
+    } catch (_) {
+      badgesChecked = true;
+      badgeError = true;
+      return false;
+    }
+  }
+
+  async function canPublish(user) {
+    const u = user || currentUser;
+    if (!u) return false;
+    if (!badgesChecked || badgeError) await refreshBadges(u);
+    return hasAlpha();
   }
 
   function setAccount(name) {
     $("stAccountUser").textContent = name;
-    $("stAccountSub").textContent = "Alpha Publisher";
+    $("stAccountSub").textContent = "Studio";
     $("stAccountAvatar").textContent = (name || "T").slice(0, 1).toUpperCase();
     const top = $("stMenuAvatar");
     if (top) { top.textContent = (name || "T").slice(0, 1).toUpperCase(); top.title = name || "Studio"; }
-    $("stAccountBadge").hidden = false;
+    const badge = $("stAccountBadge");
+    if (badge) badge.hidden = !hasAlpha();
   }
 
   function openStudio(user, name) {
@@ -87,29 +113,13 @@ const StudioAuth = (function () {
     return String(name).slice(0, 20);
   }
 
-  async function badgeKeys(user) {
-    const r = await sb.from("badges").select("badge").eq("user_id", user.id);
-    if (r.error) throw r.error;
-    return (r.data || []).map(row => row.badge);
-  }
-
   async function checkAccess(user) {
     setState("loading");
     currentUser = user;
     const name = await profileName(user);
     currentName = name;
-    let badges;
-    try {
-      badges = await badgeKeys(user);
-    } catch (_) {
-      showGate({
-        text: "We couldn't check your Alpha Publisher badge. Check your connection and try again.",
-        retry: true,
-      });
-      return;
-    }
-    if (badges.includes(ALPHA_BADGE)) openStudio(user, name);
-    else showGate();
+    await refreshBadges(user);
+    openStudio(user, name);
   }
 
   function friendlyAuthError(e) {
@@ -159,6 +169,9 @@ const StudioAuth = (function () {
     try { if (sb) await sb.auth.signOut({ scope: "local" }); } catch (_) {}
     currentUser = null;
     currentName = "";
+    currentBadges = [];
+    badgesChecked = false;
+    badgeError = false;
     studioUseAccount(null, null);
     if (window.StudioEditor && StudioEditor.isOpen && StudioEditor.isOpen()) {
       try { StudioEditor.close(false); } catch (_) {}
@@ -185,8 +198,6 @@ const StudioAuth = (function () {
   async function init() {
     bindAccount();
     $("stLoginForm").addEventListener("submit", submitLogin);
-    $("stGateOut").addEventListener("click", signOut);
-    $("stGateRetry").addEventListener("click", () => { if (currentUser) checkAccess(currentUser); else init(); });
     try {
       const url = new URL("index.html", location.href);
       $("stCreateLink").href = url.href;
@@ -204,6 +215,9 @@ const StudioAuth = (function () {
         studioUseAccount(null, null);
         currentUser = null;
         currentName = "";
+        currentBadges = [];
+        badgesChecked = false;
+        badgeError = false;
         if (window.StudioEditor && StudioEditor.isOpen && StudioEditor.isOpen()) {
           try { StudioEditor.close(false); } catch (_) {}
         }
@@ -222,7 +236,8 @@ const StudioAuth = (function () {
   }
 
   const api = {
-    init, signOut, checkAccess, showGate, showLogin,
+    init, signOut, checkAccess, showLogin, refreshBadges, canPublish, hasAlpha,
+    badgeError: () => badgeError,
     currentUser: () => currentUser,
     user: () => currentUser,
     name: () => currentName,
