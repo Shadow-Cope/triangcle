@@ -95,7 +95,7 @@ const TriancleTeamRuntime = (() => {
     NET.mode="runtime";NET.ws=socket;NET.status="connecting…";
     socket.onopen=()=>{
       clearTimeout(connectTimer);
-      if(preview)connectTimer=setTimeout(()=>{if(!connected)goLocal()},6000);
+      if(preview)connectTimer=setTimeout(()=>{if(!connected)goLocal()},30000);
       send(options.teamId?{t:"teamJoin",teamId:options.teamId,playId:options.id,token,colors:myColors,items:WEAR.mine}:
         {t:"gameJoin",gameId:options.gameId,preview:!!options.preview,previewId:options.previewId,map:options.preview?options.map:undefined,token,colors:myColors,items:WEAR.mine});
     };

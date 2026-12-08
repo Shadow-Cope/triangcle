@@ -444,7 +444,7 @@ Anchor    0.5, 0.5</pre>
         <li>Every stack has one event. To handle two events, insert two scripts.</li>
         <li>Blocks inside a <b>body</b> (repeat, if, after) belong to that block and are indented.</li>
       </ul>
-      <div class="dcNote"><b>Server and client.</b> Script objects (Code and Blocks) run once in Triancle’s Rust simulation server, in solo tests, team tests and published games. LocalScript objects run on each player’s client. Published player maps omit server source. Use Scripts for permission checks and shared gameplay.</div>
+      <div class="dcNote"><b>Server and client.</b> Script objects (Code and Blocks) run once in Triancle’s Rust simulation server in configured Studio playtests, team tests and published games. LocalScript objects run on each client. Solo playtests run locally when no simulation service is configured. Published player maps omit server source. Use Scripts for permission checks and shared gameplay.</div>
       <h3 id="server-security">Server requests and private state</h3>
       <p>Server startup runs once, before players join. Use <code>game.onPlayerJoined</code> or <code>game.onCharacterAdded</code> for player-specific setup. Client requests carry the authenticated account ID supplied by the server. Validate permissions and payloads inside the handler.</p>
       <pre>-- Script

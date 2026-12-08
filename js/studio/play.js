@@ -5,7 +5,7 @@
    Embeds the real game (index.html?playtest=1) in the viewport, so a
    playtest runs the same bundle the website ships: same avatar, skin,
    physics, camera, climbing, reset, HUD and map builder. Solo tests skip
-   the home screen and use a private Rust room; team tests share a room.
+   the home screen and use the configured Rust service; team tests share a room.
 
    The map is handed over through sessionStorage (same origin, same tab),
    and the embedded game talks back with postMessage. The editor keeps its

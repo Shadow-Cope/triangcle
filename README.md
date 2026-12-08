@@ -86,6 +86,26 @@ Published joins load the private source on the server and ignore client map/code
 Static hosting can serve the site frontend with `TEAM_SERVER_URL` pointing to the
 Rust service. The legacy Node server does not execute server scripts.
 
+The frontend currently connects to `wss://triangcle-server.onrender.com` through
+`TEAM_SERVER_URL` in `js/core/config.js`. This handles solo previews, Team Test and
+published game rooms. For a local simulation, set it to `ws://localhost:3000`.
+
+If the existing Render deployment is a **Static Site**, pushing `render.yaml`
+does not start a simulation server there. Create a separate **Web Service** from
+this repository with runtime **Rust**, leaving Root Directory empty:
+
+- Build Command: `cargo build --release --manifest-path rust/triancle-server/Cargo.toml`
+- Start Command: `./rust/triancle-server/target/release/triancle-server`
+- Health Check Path: `/healthz`
+
+After deploying, visit the new service's `/game-runtime` endpoint. It must return
+`{"available":true,"protocol":1}`. In `js/core/config.js`, set `TEAM_SERVER_URL` to
+that service's public WebSocket URL, for example `wss://YOUR-SERVICE.onrender.com`,
+then redeploy the frontend. A 404 from `/game-runtime` means that address is not
+serving this simulation backend. Published games also need the private service
+key and SQL migration described above; Studio preview admission does not need
+that service key. Render setup reference: https://render.com/docs/web-services
+
 ## Scene joints and selection
 
 Studio's Insert Object menu includes **WeldConstraint**, **Weld** and **Motor6D**.
@@ -360,8 +380,9 @@ The first version has:
     The editor keeps its normal layout while you play; only the viewport is replaced by the game.
     The playtest reuses the Supabase session you signed in to Studio with, so it wears your real profile:
     body colours, face and the shirt/pants/accessories you have equipped (`player_profiles.body_colors`
-    plus `ugc_inventory`). The playtest runs in a private authoritative room when the simulation server is
-    reachable; on a static-only local server it falls back to local play and leaves server `Script`s paused.
+    plus `ugc_inventory`). Solo playtests and Team Test connect to the configured simulation server;
+    Script objects run there and LocalScript objects run in the playtest. With both server URL settings
+    empty, solo playtests run locally instead.
     The map is handed to the game through `sessionStorage` (`triangle_studio_playtest`), and the two pages
     talk with `postMessage`.
 

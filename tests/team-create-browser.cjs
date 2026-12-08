@@ -82,6 +82,11 @@ const testClient=`(()=>{
   await context.addInitScript(({user})=>{window.testUser={id:user,user_metadata:{username:user.startsWith('1')?'Owner':'Builder'}}},{user});
   await context.route(/cdn\.jsdelivr\.net\/npm\/@supabase\//,r=>r.fulfill({contentType:'text/javascript',body:testClient}));
   await context.route(/https:\/\/[^/]*supabase\.co\//,r=>r.abort());
+  // Keep the isolated fixture on its own simulation, including game iframes.
+  await context.route('**/js/core/config.js*',async r=>{
+   const response=await r.fetch(),source=await response.text();
+   await r.fulfill({response,body:source.replace(/TEAM_SERVER_URL:\s*"[^"]*"/,'TEAM_SERVER_URL: '+JSON.stringify(baseURL.replace('http','ws')))});
+  });
   await context.exposeBinding('teamDB',(_source,r)=>query(user,r));
   await context.exposeBinding('teamRT',async({frame},r)=>{
    if(r.action==='join'){channels.set(r.id,{...r,frame});return}
@@ -160,6 +165,7 @@ assert(weld.Parent==anchor and weld.Active,"Created joint must be active")
 game.setVar("SceneInstancesReady","yes")
 game.onServerEvent("MoveAssembly",function(data,user)
  if data.action=="move" then a.CFrame=CFrame.new(80,15,10);anchor.CFrame=CFrame.new(70,12,10);game.setVar("AssemblyMoved","yes")end
+ if data.action=="clearProp" then workspace:FindFirstChild("GravityCrate",true).CFrame=CFrame.new(30,20,-30);game.setVar("GravityCleared","yes")end
 end)
 game.onCharacterAdded(function(character)
  local part=Instance.new("Part",character)
@@ -285,6 +291,9 @@ end)`);
   await a.page.keyboard.press('q');
   await frames[0].waitForFunction(()=>gravityReplies.some(r=>r.requestId===2&&!r.held));
   for(const frame of frames)await frame.waitForFunction(id=>{const p=WorldObjectRuntime.snapshot()[id];return !p.Anchored&&p.CanCollide},crateId);
+  // Keep the dropped prop out of the subsequent avatar movement check.
+  await frames[0].evaluate(()=>TriancleTeamRuntime.remote('MoveAssembly',{action:'clearProp'}));
+  await frames[0].waitForFunction(()=>scriptVar(guiLayerMap,'GravityCleared')==='yes');
   console.log('Gravity gun checks passed: viewport picking, client aiming, replicated lifting, exclusive ownership, authenticated identity and drop/restored physics.');
   await frames[0].locator('[data-name="AdminPanel"]').waitFor({state:'visible'});
   assert.equal(await frames[1].locator('[data-name="AdminPanel"]').isVisible(),false);
@@ -300,7 +309,8 @@ end)`);
   for(const frame of frames){await frame.locator('[data-name="Buy"]').click();await frame.locator('[data-buy]').click();await frame.waitForFunction(id=>Gamepasses.owns(id),pass)}
   await frames[1].waitForFunction(()=>PART_MESHES.get('Drop').position.y<3);
   assert.equal((await db.query('select count(*) n from gamepass_inventory')).rows[0].n,0);
-  await frames[0].evaluate(()=>{keys.KeyD=true});await frames[1].waitForFunction(()=>[...players.values()].some(p=>!p.local&&p.target&&p.target.x>5));await frames[0].evaluate(()=>{keys.KeyD=false});
+  await frames[0].evaluate(()=>{keys.KeyD=true});
+  try{await frames[1].waitForFunction(()=>[...players.values()].some(p=>!p.local&&p.target&&p.target.x>5))}catch(e){console.error('Movement diagnostics',runtimeLogs,await frames[0].evaluate(()=>({position:player.pos.toArray(),keys,alive:player.alive,status:NET.status,menu:uiOpen()})));throw e}finally{await frames[0].evaluate(()=>{keys.KeyD=false})}
   await a.page.evaluate(()=>StudioEditor.close(false));await wait(a.page,()=>!StudioTeam.isActive());assert.equal(await b.page.evaluate(()=>StudioPlay.isPlaying()),true);
   await b.page.evaluate(()=>StudioEditor.stopPlay());
   // Owner leaves; guest keeps editing and can return with the owner offline.

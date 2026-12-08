@@ -3,8 +3,9 @@
 /* =====================================================================
    Playtest boot (used by Triancle Studio)
    index.html?playtest=1 runs the real game - same bundle, same avatar,
-   same physics/camera/HUD - but skips accounts, the app gate, the home
-   screen, and runs the map in a private native server room.
+   same physics/camera/HUD - but skips accounts, the app gate and the home
+   screen. Configured playtests use the authoritative simulation server;
+   solo tests run locally when no simulation service is configured.
    Studio writes the map to sessionStorage and embeds this page.
    ===================================================================== */
 (function () {
@@ -14,9 +15,8 @@
 
   window.__PLAYTEST__ = params.get("playtest") === "1";
 
-  // crypto.randomUUID is missing on insecure origins and older WebViews.
   function previewId() {
-    try { if (window.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID(); } catch (_) {}
+    try { if (typeof crypto.randomUUID === "function") return crypto.randomUUID(); } catch (_) {}
     return "p-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   }
 
@@ -51,8 +51,9 @@
     if (data.spawnHere && Array.isArray(data.spawn) && data.spawn.length === 3) map.spawn = data.spawn;
 
     const teamTest = data.teamTest;
+    const useServer = !!teamTest || !!(CFG.TEAM_SERVER_URL || CFG.SERVER_URL);
     window.__TEAM_TEST__ = !!teamTest;
-    window.__SERVER_RUNTIME__ = true;
+    window.__SERVER_RUNTIME__ = useServer;
     curGame = { id: data.gameId || "studio", room: teamTest ? "studio-teamtest-" + teamTest.teamId + "-" + teamTest.id : "studio-local", custom: true, map };
     await loadAccountSkin();               // identity must be ready before scripts start
     buildWorld(curGame);                                                   // the real map builder: parts + collision
@@ -76,7 +77,7 @@
     {
       CFG.ROOM = curGame.room;
       NET.interval = 1 / CFG.NET_SEND_HZ;
-      TriancleTeamRuntime.start(teamTest || {preview:true,previewId:previewId(),gameId:data.gameId,map});
+      if (useServer) TriancleTeamRuntime.start(teamTest || {preview:true,previewId:previewId(),gameId:data.gameId,map});
     }
   };
 

@@ -2100,7 +2100,13 @@ function fxBeam(x1, y1, z1, x2, y2, z2, color, seconds) {
 const CODE_QUEUES = [];
 const CODE_TOUCH_INSIDE = new Map();
 const CODE_CLICK_TARGETS = new Set();
+const LOCAL_PRIVATE_VARS = new Map();
 let LUAU_MODULE = null;
+function localClientEvent(name, data) {
+  const ev = JSON.stringify({ kind: "remoteClient", name: String(name), data });
+  for (const q of CODE_QUEUES) { q.push(ev); if (q.length > 200) q.shift(); }
+  window.dispatchEvent(new CustomEvent("triancle-client-event", { detail: { name: String(name), data } }));
+}
 function codePush(kind, name) {
   if(window.__SERVER_RUNTIME__&&["key","prompt","gamepass","death","respawn"].includes(kind))TriancleTeamRuntime.event(kind,name);
   const ev = String(kind) + "|" + String(name == null ? "" : name);
@@ -2139,7 +2145,20 @@ function codeAction(kind) {
     case "worldCreate": return WorldObjectRuntime.create(String(a),String(b));
     case "playersJson": return JSON.stringify(CharacterRigs.players());
     case "isServer": return false;
-    case "fireServer": {let data;try{data=JSON.parse(b)}catch(_){return false}TriancleTeamRuntime.remote(String(a),data);return true;}
+    case "fireServer": {
+      let data;try{data=JSON.parse(b)}catch(_){return false}
+      if(TriancleTeamRuntime.active())TriancleTeamRuntime.remote(String(a),data);
+      else{
+        const user=scriptingUserId(),ev=JSON.stringify({kind:"remoteServer",name:String(a),data,user});
+        for(const q of CODE_QUEUES){q.push(ev);if(q.length>200)q.shift()}
+        window.dispatchEvent(new CustomEvent("triancle-server-event",{detail:{name:String(a),data,user}}));
+      }
+      return true;
+    }
+    case "fireClient": {let data;try{data=JSON.parse(c)}catch(_){data=null}localClientEvent(String(b),data);return true;}
+    case "fireAllClients": {let data;try{data=JSON.parse(b)}catch(_){data=null}localClientEvent(String(a),data);return true;}
+    case "setPrivateVar": if(String(a).length<=64)LOCAL_PRIVATE_VARS.set(String(a),b);return null;
+    case "getPrivateVar": return LOCAL_PRIVATE_VARS.has(String(a))?LOCAL_PRIVATE_VARS.get(String(a)):null;
     case "userId": return scriptingUserId();
     case "userName": return String(acct.username || myName || "");
     case "isUser": return scriptingUserIs(a);
@@ -2402,7 +2421,10 @@ task.spawn(function()
         local message=game.jsonDecode(ev)
         __eventPayload=message.data
         for _,h in ipairs(handlers[message.kind] or {}) do
-          if h.name==message.name or h.name=="*" then task.spawn(h.fn,message.data) end
+          if h.name==message.name or h.name=="*" then
+            if message.kind=="remoteServer" then task.spawn(h.fn,message.data,message.user)
+            else task.spawn(h.fn,message.data) end
+          end
         end
       else
       __eventPayload=nil
@@ -2427,8 +2449,13 @@ function game.onPointerDown(fn) add("pointerDown","*",function(data)
   local p=data.point
   fn(part,p and Vector3.new(p[1],p[2],p[3]) or nil)
 end) end
-function game.isServer() return false end
+function game.isServer() return __scriptClass == "Script" end
 function game.fireServer(name,data) return __action("fireServer",name,game.jsonEncode(data)) end
+function game.onServerEvent(name,fn) add("remoteServer",name,function(data,user) fn(data,user) end) end
+function game.fireClient(user,name,data) return __action("fireClient",user,name,game.jsonEncode(data)) end
+function game.fireAllClients(name,data) return __action("fireAllClients",name,game.jsonEncode(data)) end
+function game.setPrivateVar(name,value) return __action("setPrivateVar",name,value) end
+function game.getPrivateVar(name) return __action("getPrivateVar",name) end
 function game.onClientEvent(name,fn) add("remoteClient",name,fn) end
 function game.onCharacterAdded(fn) add("characterAdded","*",function() fn(game.character(),game.userId()) end);if game.character() then task.spawn(fn,game.character(),game.userId()) end end
 `;
@@ -2472,8 +2499,12 @@ async function runScriptStack(blocks, map, ctl) {
   for (const block of blocks || []) {
     if (ctl && ctl.stop) return;
     if (!block || !block.type) continue;
-    if(block.type==="ifServer"){await runScriptStack(block.elseBody,map,ctl);}
-    else if(block.type==="fireServer"){TriancleTeamRuntime.remote(String(block.args.event),block.args.value);}
+    if(block.type==="ifServer"){const server=!!window.__SERVER_RUNTIME__||ctl?.scriptClass==="Script";await runScriptStack(server?block.body:block.elseBody,map,ctl);}
+    else if(block.type==="fireServer"){codeAction("fireServer",String(block.args.event),JSON.stringify(block.args.value));}
+    else if(block.type==="fireClient"){codeAction("fireClient",block.args.userId,String(block.args.event),JSON.stringify(block.args.value));}
+    else if(block.type==="fireAllClients"){codeAction("fireAllClients",String(block.args.event),JSON.stringify(block.args.value));}
+    else if(block.type==="setPrivateVar"){codeAction("setPrivateVar",String(block.args.privateVar),block.args.value);}
+    else if(block.type==="getPrivateVar"){setScriptVar(map,block.args.var,codeAction("getPrivateVar",String(block.args.privateVar)));}
     else if(block.type==="jointTransform"){
       CharacterRigs.jointTransform(block.args);
     }else if(block.type==="jointEnabled"){CharacterRigs.action("rigSet","",block.args.joint,"Enabled",JSON.stringify(block.args.on==="true"));}
@@ -3013,16 +3044,19 @@ function runScripts(map) {
   const allScripts = InstanceTree.nodes(map).filter(node => (node.class === "Script" || node.class === "LocalScript") && !node.plugin);
   const ordered = allScripts.filter(s => s.class === "Script").concat(allScripts.filter(s => s.class === "LocalScript"));
   for (const script of ordered) {
-    if (script.class === "Script") continue;
+    if (script.class === "Script" && window.__SERVER_RUNTIME__) continue;
     if (script.mode === "code") { startCodeScript(script, map); continue; }
     const blocks = script.blocks || [];
     if (!blocks.length) continue;
     const hat = blocks[0].type;
     const body = blocks.slice(1);
     const fail = err => console.warn("[Triancle script] " + (script.name || "Script") + " failed:", err);
-    const fire = () => runScriptStack(body, map, { stop: false }).catch(fail);
+    const fire = () => runScriptStack(body, map, { stop: false, scriptClass: script.class }).catch(fail);
     if(hat==="onClientEvent"){
-      window.addEventListener("triancle-client-event",e=>{if(e.detail.name===blocks[0].args.event)runScriptStack(body,map,{stop:false,payload:e.detail.data}).catch(fail)});continue;
+      window.addEventListener("triancle-client-event",e=>{if(e.detail.name===blocks[0].args.event)runScriptStack(body,map,{stop:false,scriptClass:script.class,payload:e.detail.data}).catch(fail)});continue;
+    }
+    if(hat==="onServerEvent"){
+      window.addEventListener("triancle-server-event",e=>{if(e.detail.name===blocks[0].args.event)runScriptStack(body,map,{stop:false,scriptClass:script.class,payload:e.detail.data}).catch(fail)});continue;
     }
     if(hat==="onCharacterAdded"){
       window.addEventListener("triancle-character-added",fire);if(CharacterRigs.snapshot(scriptingUserId()))fire();continue;
@@ -3085,8 +3119,8 @@ function runScripts(map) {
       map.__timers.push(setInterval(fire, ms));
       continue;
     }
-    if (hat === "onStart") runScriptStack(body, map, { stop: false }).catch(fail);
-    else runScriptStack(blocks, map, { stop: false }).catch(fail);
+    if (hat === "onStart") runScriptStack(body, map, { stop: false, scriptClass: script.class }).catch(fail);
+    else runScriptStack(blocks, map, { stop: false, scriptClass: script.class }).catch(fail);
   }
   bindScriptEvents(map);
 }
