@@ -139,6 +139,11 @@ and Rust service for these additions. `npm run test:services:browser` checks the
 editor controls; the server runtime/browser and database suites check replication
 and privacy.
 
+`npm run test:presentation:browser` checks solo playtests with and without scripts
+against an isolated simulation server. It compares materials before/after joining,
+checks editor/playtest lighting, verifies walk/jump/fall and first-person rendering,
+and checks short jump inputs, late avatar colors and independent textured clones.
+
 If the SQL editor reports that `runtime_secure_publish` does not exist, run the
 complete **`supabase_server_runtime.sql`** first, then the complete
 **`supabase_studio_services.sql`**. The services migration checks this dependency

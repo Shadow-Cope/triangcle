@@ -11,9 +11,49 @@
     lights: "Lights",
     interface: "Interface",
     world: "World & effects",
+    services: "Services & instances",
+    security: "Server & client",
+    rigs: "Character rigs",
+    input: "Viewport input",
   };
 
   const API = [
+    {g:"services",n:"GetService",s:"game:GetService(name)",a:"name",d:"Returns Workspace, StarterGui, ReplicatedStorage, Lighting or ServerScriptService. ServerScriptService is available only to server Scripts.",r:"instance",c:'local Lighting = game:GetService("Lighting")\nLighting.ClockTime = 18'},
+    {g:"services",n:"setLighting",a:"property, value",d:"Changes a Lighting property. Supports ClockTime, Brightness, Ambient, OutdoorAmbient, GeographicLatitude, GlobalShadows, ShadowSoftness, ExposureCompensation, ColorShift_Top, SkyColor, FogColor, FogStart and FogEnd. Colors are hex strings. Server changes replicate; LocalScript changes affect only that player.",c:'game.setLighting("ClockTime", 18)\ngame.setLighting("Ambient", "#504860")'},
+    {g:"services",n:"world",a:"",d:"Returns the Workspace instance, also available as workspace. Instances expose Name, ClassName, Parent, Id, FindFirstChild, WaitForChild, FindFirstChildOfClass, GetChildren, GetDescendants, IsA and Destroy.",r:"instance",c:'local door = workspace:WaitForChild("Door", 10)\nif door then door.Anchored = false end'},
+    {g:"services",n:"getObject",a:"id",d:"Looks up a scene instance by its stable Id. Returns nil if missing or unavailable to this client. Character parts use game.character instead.",r:"instance or nil",c:'local part = game.getObject("PASTE-OBJECT-ID")\nif part then print(part.Name) end'},
+    {g:"services",n:"getAssemblyParts",a:"part",d:"Server-only query returning connected scene parts, with the assembly root first. Includes the part itself.",r:"array of parts",c:'for _, part in ipairs(game.getAssemblyParts(workspace:WaitForChild("Crate"))) do\n  print(part.Id)\nend'},
+    {g:"services",n:"Instance.new",s:"Instance.new(class, parent)",a:"class, parent",d:"Creates Part, Folder, Model, WeldConstraint, Weld or Motor6D instances in the scene or a character. Parent defaults to Workspace. Server changes replicate; LocalScript changes remain local.",r:"instance",c:'local part = Instance.new("Part", workspace)\npart.Name = "Platform"\npart.Size = Vector3.new(8, 1, 8)\npart.CFrame = CFrame.new(0, 10, 0)'},
+    {g:"services",n:"Vector3.new",s:"Vector3.new(x, y, z)",a:"x, y, z",d:"Creates an XYZ value for Size, Position, ray directions and other instance APIs. Read components with .X, .Y and .Z. This implementation does not provide vector arithmetic operators.",r:"Vector3",c:'local size = Vector3.new(4, 2, 4)\nprint(size.X)'},
+    {g:"services",n:"CFrame.new",s:"CFrame.new(x, y, z)",a:"x, y, z",d:"Creates an identity-oriented pose at the given position. CFrames multiply to compose poses; :Inverse() returns the inverse pose. Instance CFrames use world coordinates.",r:"CFrame",c:'local pose = CFrame.new(0, 10, 0) * CFrame.Angles(0, math.rad(45), 0)'},
+    {g:"services",n:"CFrame.Angles",s:"CFrame.Angles(rx, ry, rz)",a:"rx, ry, rz",d:"Creates a rotation pose. All three angles are in radians; use math.rad to convert degrees.",r:"CFrame",c:'local rotation = CFrame.Angles(0, math.rad(90), 0)'},
+    {g:"security",n:"isServer",a:"",d:"Returns true in a server Script and false in a LocalScript. Use server Scripts for shared gameplay and permission checks.",r:"boolean",c:'if game.isServer() then print("Running on server") end'},
+    {g:"security",n:"onServerEvent",a:"name, fn",d:"Server-only callback receiving data and the authenticated sender's account ID. Validate the payload and permissions before changing shared state. Client-supplied user IDs are not trusted.",c:'game.onServerEvent("AdminAction", function(data, userId)\n  if userId ~= "ADMIN-ACCOUNT-ID" then return end\n  game.fireClient(userId, "AdminReply", {ok = true})\nend)'},
+    {g:"security",n:"fireServer",a:"name, data",d:"LocalScript request to a named server event. Data must be JSON-compatible and no larger than 8 KB. Requests are rate limited; the server must register and validate the event.",c:'game.fireServer("UseSwitch", {partId = "SWITCH-ID"})'},
+    {g:"security",n:"onClientEvent",a:"name, fn",d:"LocalScript callback for server replies or broadcasts. The callback receives the decoded data value.",c:'game.onClientEvent("AdminReply", function(data)\n  print(data.ok)\nend)'},
+    {g:"security",n:"fireClient",a:"userId, name, data",d:"Server-only reply to one connected account. Receivers handle it with game.onClientEvent. Data supports JSON-compatible values up to 8 KB.",c:'game.fireClient(userId, "Status", {message = "Ready"})'},
+    {g:"security",n:"fireAllClients",a:"name, data",d:"Server-only broadcast to every connected player. Each LocalScript can register a matching onClientEvent callback.",c:'game.fireAllClients("RoundState", {started = true})'},
+    {g:"security",n:"setPrivateVar",a:"name, value",d:"Stores server-only room state. Unlike game.setVar, it does not replicate. Values reset when the room closes.",c:'game.setPrivateVar("AdminCode", "SERVER-ONLY-VALUE")'},
+    {g:"security",n:"getPrivateVar",a:"name",d:"Reads a server-only room variable; returns nil when unset.",r:"value or nil",c:'local code = game.getPrivateVar("AdminCode")'},
+    {g:"security",n:"remoteField",a:"key",d:"Reads a field from the current remote event payload, including after waits inside that callback.",r:"value or nil",c:'game.onServerEvent("UseSwitch", function(data, userId)\n  print(game.remoteField("partId"))\nend)'},
+    {g:"security",n:"jsonEncode",a:"value",d:"Encodes JSON-compatible strings, numbers, booleans and tables. Used by the runtime to carry structured remote data.",r:"string",c:'local text = game.jsonEncode({score = 10, ready = true})'},
+    {g:"security",n:"jsonDecode",a:"text",d:"Decodes JSON text into Luau values. JSON null becomes nil.",r:"value",c:'local data = game.jsonDecode(\'{"score":10}\')\nprint(data.score)'},
+    {g:"player",n:"userId",a:"",d:"Returns the permanent account UUID. In a server player callback it is that event's authenticated player; global startup has no player and returns an empty string.",r:"string",c:'print(game.userId())'},
+    {g:"player",n:"userName",a:"",d:"Returns the current player's username. Use userId for persistent identity and permissions because usernames can change.",r:"string",c:'print(game.userName())'},
+    {g:"player",n:"isUser",a:"userId",d:"Checks whether the current player or server event sender matches an account UUID.",r:"boolean",c:'if game.isUser("ADMIN-ACCOUNT-ID") then\n  game.guiVisible("AdminPanel", true)\nend'},
+    {g:"events",n:"onPlayerJoined",a:"fn",d:"Server callback receiving the account ID of each joining player. Tasks spawned in the callback retain that authenticated identity across waits.",c:'game.onPlayerJoined(function(userId)\n  print("Joined", userId)\nend)'},
+    {g:"events",n:"onPlayerLeft",a:"fn",d:"Server callback receiving the account ID of the departing player. Use it to release held props or clear player-specific state.",c:'game.onPlayerLeft(function(userId)\n  print("Left", userId)\nend)'},
+    {g:"rigs",n:"character",a:"userId",d:"Returns a character Model, or nil if unavailable. Omit the ID in a LocalScript or player-specific server event. The rig exposes Humanoid, HumanoidRootPart, body parts and real joint instances.",r:"character or nil",c:'local character = game.character()\nif character then print(character.Head.Position.Y) end'},
+    {g:"rigs",n:"players",a:"",d:"Returns the current player records with UserId and Character fields.",r:"array",c:'for _, player in ipairs(game.players()) do\n  print(player.UserId)\nend'},
+    {g:"rigs",n:"onCharacterAdded",a:"fn",d:"Runs when a character is available or respawns. Receives character and account ID. LocalScripts observe their own character; server Scripts observe players joining the room.",c:'game.onCharacterAdded(function(character, userId)\n  character.Head.Color = "#40ccaa"\nend)'},
+    {g:"rigs",n:"createCharacterPart",a:"name, size, pose, userId",d:"Creates a part in a character. The creation pose is relative to the character's foot origin. Reading Position or CFrame returns world coordinates. Omit userId for the current player.",r:"part",c:'local hat = game.createCharacterPart("Hat", Vector3.new(1, .4, 1), CFrame.new(0, 5.5, 0))'},
+    {g:"rigs",n:"createJoint",a:"class, name, part0, part1, userId",d:"Creates Motor6D, Weld or WeldConstraint connections between scene or character parts. Part references infer their owning scene or character. A WeldConstraint captures the current relative pose.",r:"joint",c:'local c = game.character()\nlocal hat = game.createCharacterPart("Hat", Vector3.new(1, .4, 1), CFrame.new(0, 5.5, 0))\ngame.createJoint("WeldConstraint", "HatWeld", c.Head, hat)'},
+    {g:"rigs",n:"jointTransform",a:"name, x, y, z, rx, ry, rz, userId",d:"Sets a character Motor6D Transform using positional offsets and rotation in degrees. The default character is the current player.",c:'game.jointTransform("RightShoulder", 0, 0, 0, 0, 0, 45)'},
+    {g:"rigs",n:"jointEnabled",a:"name, enabled, userId",d:"Enables or disables a named character joint.",c:'game.jointEnabled("RightShoulder", false)'},
+    {g:"rigs",n:"characterPartColor",a:"name, color, userId",d:"Sets a named character part's color using a hex string. Server changes replicate; local character changes remain cosmetic.",c:'game.characterPartColor("Head", "#40ccaa")'},
+    {g:"input",n:"onPointerDown",a:"fn",d:"LocalScript callback for a left click on the 3D viewport. Receives part and hitPosition, or nil values for empty space. GUI clicks are excluded. Send validated requests to the server for shared interactions.",c:'game.onPointerDown(function(part, hitPosition)\n  if part then game.fireServer("Pick", {partId = part.Id}) end\nend)'},
+    {g:"input",n:"pointerRay",a:"",d:"LocalScript aiming ray. Returns origin and normalized direction as Vector3 values. First person, shift lock and pointer lock aim through the center of the screen.",r:"origin, direction",c:'local origin, direction = game.pointerRay()'},
+    {g:"input",n:"raycast",a:"origin, direction, distance, ignore, clearance",d:"Server-only query against collision boxes. Returns nil or a table with Part, Position and Distance. Direction is normalized; ignore accepts one part or a list. Optional numeric or Vector3 clearance performs a padded box sweep.",r:"hit table or nil",c:'local hit = game.raycast(Vector3.new(0, 30, 0), Vector3.new(0, -1, 0), 100)\nif hit then print(hit.Part.Name, hit.Distance) end'},
     { g: "gamepasses", n: "promptGamepass", a: "id", d: "Opens a purchase prompt for a gamepass in the current game. Copy its permanent ID from Create. Studio simulates purchases without spending Shapes. This opens asynchronously; use onGamepassPurchased for success.", c: 'game.onTouch("VIPPad", function()\n  game.promptGamepass("PASTE-PASS-ID")\nend)' },
     { g: "gamepasses", n: "ownsGamepass", a: "id", d: "Returns whether the current player owns this pass. Ownership loads before game scripts start and updates after purchases. Studio uses temporary test ownership that resets on Stop.", r: "boolean", c: 'if game.ownsGamepass("PASTE-PASS-ID") then\n  game.walkSpeed(24)\nend' },
     { g: "gamepasses", n: "onGamepassPurchased", a: "id, fn", d: "Runs after a successful purchase of this pass by the current player. Does not fire on cancellation or failure. Also fires after a simulated Studio purchase; the callback receives the pass ID.", c: 'game.onGamepassPurchased("PASTE-PASS-ID", function(id)\n  game.toast("Thanks for supporting the game!")\nend)' },
@@ -69,7 +109,7 @@
     { g: "parts", n: "clonePart", a: "part, dx, dy, dz", d: "Copies an existing part at an offset and returns the new name.", r: "string", c: 'local copy = game.clonePart("Coin", 4, 0, 0)' },
     { g: "parts", n: "destroyPart", a: "part", d: "Removes the part, its collision and its lights.", c: 'game.destroyPart("Debris")' },
     { g: "parts", n: "partGlow", a: "part, on", d: "Turns an orange emissive glow on or off for the part's materials.", c: 'game.partGlow("Lamp", true)' },
-    { g: "parts", n: "pushPart", a: "part, x, y, z, seconds", d: "Moves the part by x, y, z over the duration. This is a visual push, not a physics impulse.", c: 'game.pushPart("Crate", 0, 8, 0, 0.8)' },
+    { g: "parts", n: "pushPart", a: "part, x, y, z, seconds", d: "In a server Script, sets the part's physics velocity and unanchors it. In a LocalScript, applies a local visual push over the given duration; seconds is used only for that local effect.", c: 'game.pushPart("Crate", 0, 8, 0, 0.8)' },
     { g: "parts", n: "partExists", a: "part", d: "Returns true if a part with that name exists at runtime.", r: "boolean", c: 'if game.partExists("Boss") then game.damage(10) end' },
     { g: "parts", n: "partCount", a: "", d: "Returns the number of runtime parts.", r: "number", c: 'local total = game.partCount()' },
     { g: "parts", n: "partName", a: "index", d: "Returns the name of a runtime part by 1-based index. Use it with partCount to inspect the scene.", r: "string", c: 'for i = 1, game.partCount() do\n  print(i, game.partName(i))\nend' },
@@ -211,8 +251,9 @@
   let apiGroup = "all";
   let apiQuery = "";
 
+  function apiSignature(item) { return item.s || "game." + item.n + "(" + item.a + ")"; }
   function apiCard(item) {
-    const sig = "game." + item.n + "(" + item.a + ")";
+    const sig = apiSignature(item);
     const example = item.c ? '<div class="dcApiCode"><pre><code class="lua">' + esc(item.c) + "</code></pre></div>" : "";
     const ret = item.r ? '<span class="dcTag ret">returns ' + esc(item.r) + "</span>" : "";
     return '<article class="dcApi" id="api-' + item.n + '" data-name="' + item.n.toLowerCase() + '">'
@@ -313,13 +354,13 @@
   let searchIndex = -1;
 
   function buildSearchIndex() {
-    for (const s of document.querySelectorAll("main section[id]")) {
-      const h = s.querySelector("h1, h2, h3");
+    for (const s of document.querySelectorAll("main section[id], main h3[id]")) {
+      const h = s.matches("h3") ? s : s.querySelector("h1, h2, h3");
       if (!h) continue;
       sections.push({ type: "Section", title: h.textContent.trim(), sub: "Documentation", id: s.id });
     }
     for (const f of API) {
-      sections.push({ type: "API", title: "game." + f.n + "(" + f.a + ")", sub: GROUPS[f.g] + " · " + f.n, id: "api-" + f.n, api: f });
+      sections.push({ type: "API", title: apiSignature(f), sub: GROUPS[f.g] + " · " + f.n, id: "api-" + f.n, api: f });
     }
     for (const b of DATA.blocks) {
       sections.push({ type: "Block", title: b.label, sub: (DATA.cats[b.cat] || {}).name || b.cat, block: b });

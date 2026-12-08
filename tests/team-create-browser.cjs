@@ -27,11 +27,12 @@ const testClient=`(()=>{
 })();`;
 (async()=>{
  const {db,as,rpc,users:[owner,builder,stranger]}=await fixture(),browser=await chromium.launch({channel:'msedge',headless:true});
+ let admissionGate=null;
  const authServer=http.createServer(async(req,res)=>{
   const user=String(req.headers.authorization||'').replace('Bearer ','');let input='';for await(const chunk of req)input+=chunk;
   try{
    let data;
-   if(req.url==='/auth/v1/user'){if(![owner,builder,stranger].includes(user))throw Error('unauthorized');data={id:user,user_metadata:{username:user===owner?'Owner':'Builder'}};}
+   if(req.url==='/auth/v1/user'){if(admissionGate)await admissionGate;if(![owner,builder,stranger].includes(user))throw Error('unauthorized');data={id:user,user_metadata:{username:user===owner?'Owner':'Builder'}};}
    else if(req.url==='/rest/v1/rpc/game_runtime_load'){
     if(user!=='test-service')throw Error('service role required');data=(await db.query('select game_runtime_load($1) result',[JSON.parse(input).p_game])).rows[0].result;
    }
@@ -107,6 +108,10 @@ const testClient=`(()=>{
  const wait=async(page,fn,arg)=>page.waitForFunction(fn,arg,{timeout:15000});
  try{
   const a=await actor(owner),b=await actor(builder);
+  if(process.env.TRIANCLE_PRESENTATION_ONLY){
+   await require('./playtest-presentation.cjs')(a.page,()=>{let unlock;admissionGate=new Promise(resolve=>{unlock=resolve});return()=>{admissionGate=null;unlock()}});
+   assert.deepEqual(errors,[]);return;
+  }
   await a.page.evaluate(()=>{
    const apply=SceneLighting.apply;SceneLighting.apply=(...args)=>{const result=apply(...args);window.lightingPreview={sun:args[3].intensity,exposure:args[1].toneMappingExposure,shadows:args[3].castShadow,fog:args[0].fog.far};return result;};
   });
@@ -271,7 +276,7 @@ end)`);
   await a.page.evaluate(()=>StudioTeam.teamTest());await b.page.evaluate(()=>StudioTeam.teamTest());
   for(const p of [a.page,b.page])await wait(p,()=>document.querySelector('.stPlayFrame')?.contentWindow?.location.search.includes('playtest=1'));
   const frames=[a,b].map(x=>x.page.frames().find(f=>f.url().includes('playtest=1')));assert.ok(frames.every(Boolean));
-  for(const frame of frames)await frame.waitForFunction(()=>typeof NET!=='undefined'&&NET.status==='online'&&players.size>=2);
+  try{for(const frame of frames)await frame.waitForFunction(()=>typeof NET!=='undefined'&&NET.status==='online'&&players.size>=2)}catch(e){console.error('Team join diagnostics',errors,runtimeLogs,await Promise.all(frames.map(f=>f.evaluate(()=>({status:typeof NET!=='undefined'?NET.status:'not booted',inGame,players:players.size})))));throw e;}
   const rooms=await Promise.all(frames.map(f=>f.evaluate(()=>({room:CFG.ROOM,id:curGame.id,peer:[...players.values()].find(p=>!p.local)?.name}))));
   assert.equal(rooms[0].room,rooms[1].room);assert.equal(rooms[1].id,team.game_id);assert.equal(rooms[0].peer,'Builder');assert.equal(rooms[1].peer,'Owner');
   const denied=await b.page.evaluate(({teamId,playId,token})=>new Promise(resolve=>{const ws=new WebSocket(location.origin.replace('http','ws'));ws.onopen=()=>ws.send(JSON.stringify({t:'teamJoin',teamId,playId,token}));ws.onmessage=e=>{const p=JSON.parse(e.data);if(p.t==='teamError'){resolve(true);ws.close()}};setTimeout(()=>{ws.close();resolve(false)},5000)}),{teamId:team.id,playId:(await rpc(owner,'studio_team_snapshot',{p_team:team.id})).play.id,token:stranger});
@@ -370,6 +375,7 @@ end)`);
   await solo.waitForFunction(()=>NET.status==='online'&&String(scriptVar(guiLayerMap,'NativeSolo'))==='1');
   await solo.waitForFunction(()=>localAvatar.rig.Head.children[0].material.color.getHexString()==='123456');
   await a.page.evaluate(()=>StudioEditor.stopPlay());
+  await require('./playtest-presentation.cjs')(a.page,()=>{let unlock;admissionGate=new Promise(resolve=>{unlock=resolve});return()=>{admissionGate=null;unlock()}});
   // Public players download a sanitized map. The server independently loads the
   // private source and never accepts a client's replacement code or world state.
   const publishedMap=(await rpc(owner,'studio_team_snapshot',{p_team:team.id})).play.map;

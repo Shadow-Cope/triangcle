@@ -111,7 +111,7 @@ const TriancleTeamRuntime = (() => {
     socket.onclose=()=>{clearTimeout(connectTimer);if(stopped)return;if(preview&&!connected){goLocal();return}NET.status="offline · reconnecting";NET.id=null;for(const id of Array.from(players.keys()))if(id!=="me")removePlayer(id);reconnect=setTimeout(connect,1800)};
     socket.onerror=()=>{clearTimeout(connectTimer);if(stopped)return;if(preview&&!connected)goLocal();else fxToast("Can't reach the simulation server.")};
   }
-  function start(value){options=value;window.__SERVER_RUNTIME__=true;stopped=false;connected=false;clearTimeout(connectTimer);outbound=[];for(const [name] of PART_MESHES)rows.set(name,"");connect()}
+  function start(value){options=value;window.__SERVER_RUNTIME__=true;stopped=false;connected=false;clearTimeout(connectTimer);outbound=[];rows.clear();for(const row of curGame.map?.parts||[])if(PART_MESHES.has(row[13]))rows.set(row[13],JSON.stringify(row));connect()}
   document.addEventListener("click",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name],.ggScreen[data-name]');if(el)event("click",el.dataset.name)},true);
   document.addEventListener("mouseover",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name]');if(el&&!el.contains(e.relatedTarget))event("hover",el.dataset.name)},true);
   document.addEventListener("scroll",e=>{if(!options)return;const el=e.target.closest?.('.ggObj[data-name]');if(el)event("scroll",el.dataset.name)},true);

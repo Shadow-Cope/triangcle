@@ -42,7 +42,14 @@ const WorldObjectRuntime=(()=>{
   for(const row of map.parts){const id=row[16],n=all[id],base=nodes[id],name=base?.Name;let mesh=PART_MESHES.get(name)||extras.get(id);
    if(!mesh&&!base){mesh=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:n.Color}));mesh.castShadow=true;scene.add(mesh);extras.set(id,mesh);}
    if(!mesh)continue;
-   if(affected.has(id)){mesh.position.fromArray(row.slice(3,6));const f=JointObjects.rowFrame(row),m=new THREE.Matrix4().set(f[3],f[4],f[5],0,f[6],f[7],f[8],0,f[9],f[10],f[11],0,0,0,0,1);mesh.quaternion.setFromRotationMatrix(m);mesh.scale.fromArray(n.Size);mesh.visible=n.Transparency<1;for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material]){if(n.Color)mat.color.set(n.Color);mat.opacity=1-n.Transparency;mat.transparent=n.Transparency>0;}}
+   if(affected.has(id)){
+    mesh.position.fromArray(row.slice(3,6));const f=JointObjects.rowFrame(row),m=new THREE.Matrix4().set(f[3],f[4],f[5],0,f[6],f[7],f[8],0,f[9],f[10],f[11],0,0,0,0,1);mesh.quaternion.setFromRotationMatrix(m);
+    const info=base&&PART_INFO.get(name);
+    if(info)mesh.scale.set(...n.Size.map((size,i)=>info.scale0[i]*size/info.base[i]));else mesh.scale.fromArray(n.Size);
+    mesh.visible=n.Transparency<1;
+    if(base&&name){if(n.Color)setPartColour(name,n.Color);setPartTransparency(name,n.Transparency);}
+    else for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material]){if(n.Color)mat.color.set(n.Color);mat.opacity=1-n.Transparency;mat.transparent=n.Transparency>0;}
+   }
    if(local[id])local[id]={...local[id],CFrame:JointObjects.rowFrame(row)};
   }
   for(const[id,n]of Object.entries(nodes))if(n.ClassName==='Part'&&local[id]===null){const mesh=PART_MESHES.get(n.Name);if(mesh)mesh.visible=false;}

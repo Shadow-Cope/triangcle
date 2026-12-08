@@ -165,6 +165,7 @@ resize();
 /* ---- lighting ---- */
 const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x77777f, 0.75);
 scene.add(hemi);
+scene.add(new THREE.AmbientLight(0xffffff, 0.12)); // Same ambient fill as Studio.
 const sun = new THREE.DirectionalLight(0xfff3dd, 0.7);
 const SUN_DIR = new THREE.Vector3(0.45, 0.8, 0.35).normalize();
 sun.castShadow = true;
@@ -489,6 +490,7 @@ function buildMapWorld(map) {
     if (!t) {
       if (mode === "Studs" || mode === "Inlet") t = studTexture(css, [rx, rz], mode === "Inlet" ? IMG_INLET : IMG_STUD);
       else t = window.TriancleTextures ? TriancleTextures.make(mode, css, rx, rz) : studTexture(css, [rx, rz], IMG_STUD);
+      t.userData??={};t.userData.surface={mode,rx,rz};
       texC.set(k, t);
     }
     return t;
@@ -510,6 +512,7 @@ function buildMapWorld(map) {
     let m = matC.get(key);
     if (!m) {
       m = new THREE.MeshStandardMaterial({ map: tex(css, rx, rz, mode), color: 0xffffff, roughness: preset.roughness, metalness: preset.metalness, transparent: opacity < 1, opacity, depthWrite: opacity > 0.55 });
+      if(preset.emissive){m.emissive.set(css);m.emissiveIntensity=.8;}
       matC.set(key, m);
     }
     return m;
@@ -555,7 +558,7 @@ function buildMapWorld(map) {
     const partName = typeof row[13] === "string" && row[13] ? row[13] : "";
     if (partName) PART_MESHES.set(partName, m);
     if (partName) {
-      PART_INFO.set(partName, { size: [sx, sy, sz], base: [sx, sy, sz], scale0: [m.scale.x, m.scale.y, m.scale.z], shape });
+      PART_INFO.set(partName, { size: [sx, sy, sz], base: [sx, sy, sz], scale0: [m.scale.x, m.scale.y, m.scale.z], shape, color:hex, transparency:tr, materialName:matName });
       if (col) PART_COLLIDE.add(partName);
     }
     // Build boxes for scripts even when the part is a trigger (CanCollide off).
@@ -1154,9 +1157,10 @@ function eachPartMaterial(mesh, fn) {
 /* Identical parts share one cached material, so recolouring one would recolour them
    all. Give the part its own copy before changing anything. */
 function ownPartMaterials(mesh) {
-  if (!mesh) return;
+  if (!mesh||mesh.userData.ownPartMaterials) return;
   if (Array.isArray(mesh.material)) mesh.material = mesh.material.map(mat => mat.clone());
   else if (mesh.material) mesh.material = mesh.material.clone();
+  mesh.userData.ownPartMaterials=true;
 }
 
 function setPartColour(name, hex) {
@@ -1164,14 +1168,38 @@ function setPartColour(name, hex) {
   if (!mesh) return;
   const value = parseInt(String(hex || "").replace("#", ""), 16);
   if (!Number.isFinite(value)) return;
+  const info=PART_INFO.get(name);if(info?.color===value)return;
   ownPartMaterials(mesh);
-  eachPartMaterial(mesh, mat => { if (mat.color) mat.color.setHex(value); });
+  const textures=new Map(),css="#"+value.toString(16).padStart(6,"0");
+  eachPartMaterial(mesh, mat => {
+    const surface=mat.map?.userData?.surface;
+    if(surface){
+      const old=mat.map;
+      if(!textures.has(old)){
+        const {mode,rx,rz}=surface;
+        const next=mode==="Studs"||mode==="Inlet"?studTexture(css,[rx,rz],mode==="Inlet"?IMG_INLET:IMG_STUD):TriancleTextures.make(mode,css,rx,rz);
+        if(old.userData.runtimeOwner===mesh.uuid){old.image.getContext("2d").drawImage(next.image,0,0);old.needsUpdate=true;next.dispose();textures.set(old,old);}
+        else{next.userData={surface:{...surface},runtimeOwner:mesh.uuid};textures.set(old,next);}
+      }
+      mat.map=textures.get(old);mat.color.setHex(0xffffff);mat.needsUpdate=true;
+    }else if(mat.color)mat.color.setHex(value);
+    if(info?.materialName==="Neon"&&mat.emissive)mat.emissive.setHex(value);
+  });
+  if(info)info.color=value;
 }
 
+function applyPartOpacity(mesh,info){
+  const preset=MAT_PRESETS[info.materialName]||MAT_PRESETS.Plastic;
+  const opacity=Math.max(0,Math.min(1,(preset.glass ? .55 : 1)*(1-info.transparency)));
+  eachPartMaterial(mesh,mat=>{mat.transparent=opacity<1;mat.opacity=opacity;mat.depthWrite=opacity>.55;mat.needsUpdate=true;});
+  mesh.castShadow=opacity>.75;
+}
 function setPartTransparency(name, raw) {
   const mesh = runtimePart(name);
   if (!mesh) return;
   const t = Math.max(0, Math.min(1, guiNum(raw)));
+  const info=PART_INFO.get(name);
+  if(info){if(info.transparency===t)return;ownPartMaterials(mesh);info.transparency=t;applyPartOpacity(mesh,info);return;}
   ownPartMaterials(mesh);
   eachPartMaterial(mesh, mat => {
     mat.transparent = t > 0;
@@ -1359,18 +1387,20 @@ function rotateRuntimePart(name, rx, ry, rz) {
 function setRuntimePartMaterial(name, materialName) {
   const mesh = runtimePart(name);
   if (!mesh) return;
+  const info=PART_INFO.get(name);if(info?.materialName===materialName)return;
   const preset = MAT_PRESETS[materialName] || MAT_PRESETS.Plastic;
   ownPartMaterials(mesh);
   eachPartMaterial(mesh, m => {
     m.roughness = preset.roughness;
     m.metalness = preset.metalness;
     if (m.emissive) {
-      if (preset.emissive && m.color) { m.emissive.copy(m.color); m.emissiveIntensity = 0.8; }
+      if (preset.emissive && m.color) { if(info?.color!=null)m.emissive.setHex(info.color);else m.emissive.copy(m.color); m.emissiveIntensity = 0.8; }
       else { m.emissive.setHex(0); m.emissiveIntensity = 0; }
     }
     if (preset.glass) { m.transparent = true; m.opacity = Math.min(m.opacity, 0.55); m.depthWrite = false; }
     m.needsUpdate = true;
   });
+  if(info){info.materialName=materialName;info.transparency??=0;applyPartOpacity(mesh,info);}
 }
 
 function setPartRotation(name, rx, ry, rz) {
@@ -1388,11 +1418,20 @@ function cloneRuntimePart(name, dx, dy, dz) {
   const mesh = src.clone(true);
   mesh.userData = {};
   mesh.material = Array.isArray(src.material) ? src.material.map(m => m.clone()) : src.material.clone();
+  const textures=new Map();
+  eachPartMaterial(mesh,mat=>{
+    const old=mat.map;if(!old?.userData?.runtimeOwner)return;
+    if(!textures.has(old)){
+      const cv=document.createElement('canvas');cv.width=old.image.width;cv.height=old.image.height;cv.getContext('2d').drawImage(old.image,0,0);
+      const texture=old.clone();texture.image=cv;texture.userData={surface:{...old.userData.surface},runtimeOwner:mesh.uuid};texture.needsUpdate=true;textures.set(old,texture);
+    }
+    mat.map=textures.get(old);
+  });
   mesh.position.set(src.position.x + guiNum(dx), src.position.y + guiNum(dy), src.position.z + guiNum(dz));
   mesh.receiveShadow = true;
   scene.add(mesh);
   const info = PART_INFO.get(name);
-  if (info) PART_INFO.set(newName, { size: info.size.slice(), base: info.base.slice(), scale0: [mesh.scale.x, mesh.scale.y, mesh.scale.z], shape: info.shape });
+  if (info) PART_INFO.set(newName, { ...info, size: info.size.slice(), base: info.base.slice(), scale0: [mesh.scale.x, mesh.scale.y, mesh.scale.z] });
   PART_MESHES.set(newName, mesh);
   if (PART_COLLIDE.has(name)) PART_COLLIDE.add(newName);
   rebuildPartBoxes(newName);
@@ -1415,7 +1454,7 @@ function spawnRuntimePart(args) {
   let seq = 1, name;
   do { name = "Spawned" + seq++; } while (PART_MESHES.has(name));
   PART_MESHES.set(name, mesh);
-  PART_INFO.set(name, { size: [sx, sy, sz], base: [sx, sy, sz], scale0: [1, 1, 1], shape });
+  PART_INFO.set(name, { size: [sx, sy, sz], base: [sx, sy, sz], scale0: [1, 1, 1], shape, color:Number.isFinite(value)?value:0xa3a2a5, transparency:0, materialName:"Plastic" });
   PART_COLLIDE.add(name);
   rebuildPartBoxes(name);
   return name;
@@ -3734,12 +3773,14 @@ function updateRemotes(dt) {
    Input
    ===================================================================== */
 const keys = Object.create(null);
+let jumpRequested=false,lastJumpDown=false;
 window.addEventListener("keydown", e => {
   const tg = e.target, typingEl = tg && (tg.tagName === "TEXTAREA" || (tg.tagName === "INPUT" && tg.type !== "range"));
   if (e.code === "Escape" && inGame && !typingEl && !uiAuthOpen()) { e.preventDefault(); if (performance.now() - menuOpenedAt > 250) toggleMenu(); return; }
   if (menuOpen) { menuKey(e); return; }
   if (isTyping()) return;
   keys[e.code] = true;
+  if(e.code==="Space"&&inGame&&player.alive)jumpRequested=true;
   if (e.code === "Space" || e.code.startsWith("Arrow") || e.code === "Slash" || e.code === "Backquote") e.preventDefault();
   if (e.code === "Tab") { e.preventDefault(); boardEl.style.display = boardEl.style.display === "none" ? "block" : "none"; return; }
   if (e.repeat) return;
@@ -4011,6 +4052,8 @@ function exitClimb(c, ex, bk) {     // leave a climb at the top; if you then sto
 }
 
 function physicsStep(dt) {
+  if(keys.Space&&!lastJumpDown&&player.alive)jumpRequested=true;
+  lastJumpDown=!!keys.Space;
   if (debris.length) stepDebris(dt);
   if (userParts.length) stepUserParts(dt);
   if (!window.__SERVER_RUNTIME__ && PART_TWEENS.size) updateTweens(dt);
@@ -4018,6 +4061,7 @@ function physicsStep(dt) {
   if (GUI_TWEENS.size) updateGuiTweens(dt);
   if (VAR_WATCHERS.length) checkVariableWatchers();
   if (!player.alive) {
+    jumpRequested=false;
     player.respawnTimer -= dt;
     if (player.respawnTimer <= 0) respawn();
     return;
@@ -4371,7 +4415,7 @@ function stepDebris(dt) {
    ===================================================================== */
 let facing = Math.PI / 2;          // model yaw (model forward is +X)
 let walkPhase = 0;
-const ang = { LeftArm: 0, RightArm: 0, LeftLeg: 0, RightLeg: 0 };
+const ang = localAvatar.ang;
 
 function wrapPi(a) { if (window.TriancleRust && window.TriancleRust.wrapAngle && Number.isFinite(a) && Math.abs(a) <= 100) return window.TriancleRust.wrapAngle(a); while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 function animationBlend(dt, rate) { return window.TriancleRust && window.TriancleRust.animationBlend ? window.TriancleRust.animationBlend(dt, rate) : 1 - Math.exp(-dt * rate); }
@@ -4780,12 +4824,13 @@ function frame(now) {
     const r2 = v => typeof v === "number" && window.TriancleRust && window.TriancleRust.networkRound ? window.TriancleRust.networkRound(v) : Math.round(v * 100) / 100;
     const msg = { t: "s", x: r2(charGroup.position.x), y: r2(charGroup.position.y - bodyY), z: r2(charGroup.position.z),
       f: r2(facing), a: [r2(ang.LeftArm), r2(ang.RightArm), r2(ang.LeftLeg), r2(ang.RightLeg)], al: player.alive ? 1 : 0, ff: player.ff > 0 ? 1 : 0, l: r2(lean), r: r2(roll), b: r2(bodyY) };
-    if(window.__SERVER_RUNTIME__){msg.mx=player.moveX;msg.mz=player.moveZ;msg.jump=!!keys.Space;}
+    if(window.__SERVER_RUNTIME__){msg.mx=player.moveX;msg.mz=player.moveZ;msg.jump=!!keys.Space||jumpRequested;}
     const sig = JSON.stringify([msg.x, msg.y, msg.z, msg.f, msg.a, msg.al, msg.ff, msg.l, msg.r,msg.mx,msg.mz,msg.jump]);
     NET.idle += NET.interval;
     if (sig !== NET.lastSig || NET.idle >= 1) {      // idle players only send a 1 s heartbeat
       NET.lastSig = sig; NET.idle = 0;
       netSend(msg);
+      if(!window.__SERVER_RUNTIME__||NET.status==="online")jumpRequested=false;
     }
   }
 

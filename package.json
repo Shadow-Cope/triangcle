@@ -20,6 +20,7 @@
     "test:team:browser": "node tests/team-create-browser.cjs",
     "test:joints:browser": "node tests/studio-joints-browser.cjs",
     "test:services:browser": "node tests/studio-services-browser.cjs",
+    "test:presentation:browser": "node tests/playtest-presentation.cjs",
     "test:parenting:browser": "node tests/studio-parenting-browser.cjs",
     "test:blocks:browser": "node tests/studio-blocks-browser.cjs",
     "test:server-runtime:db": "node tests/server-runtime-db.cjs",

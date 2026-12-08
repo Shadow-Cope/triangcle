@@ -84,10 +84,10 @@ const CharacterRigs=(()=>{
    const pivot=new THREE.Group(),mesh=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:n.Color||'#a3a2a5'}));mesh.castShadow=true;pivot.add(mesh);pivot.userData.rigExtra=true;av.group.add(pivot);av.rig[name]=pivot;
   }
   for(const [name,pivot]of Object.entries(av.rig)){
-   const n=all[name];pivot.visible=!!n;if(!n){if(pivot.userData.rigExtra){pivot.parent?.remove(pivot);pivot.children[0].geometry.dispose();pivot.children[0].material.dispose();delete av.rig[name];}continue;}if(!pose.has(name))continue;
+   const n=all[name];pivot.visible=!!n&&!(user===scriptingUserId()&&name==='Head'&&firstPerson);if(!n){if(pivot.userData.rigExtra){pivot.parent?.remove(pivot);pivot.children[0].geometry.dispose();pivot.children[0].material.dispose();delete av.rig[name];}continue;}if(!pose.has(name))continue;
    const size=n.Size,base=sizes[name]||[1,1,1],c=centers[name]||[0,0,0],m=pose.get(name).clone().scale(new THREE.Vector3(size[0]/base[0],size[1]/base[1],size[2]/base[2])).multiply(new THREE.Matrix4().makeTranslation(-c[0],-c[1],-c[2]));
    m.decompose(pivot.position,pivot.quaternion,pivot.scale);
-   const mesh=pivot.children[0];if(mesh?.material){mesh.material.userData.rigBaseColor??=mesh.material.color.getHex();mesh.material.color.set(n.Color??mesh.material.userData.rigBaseColor);mesh.material.opacity=1-n.Transparency;mesh.material.transparent=n.Transparency>0;}
+   const mesh=pivot.children[0];if(mesh?.material){if(n.Color!=null)mesh.material.color.set(n.Color);mesh.material.opacity=1-n.Transparency;mesh.material.transparent=n.Transparency>0;}
   }
  }}
  function find(user,parent,name,recursive,byClass){const all=nodes(user);if(!all)return '';const normalize=s=>String(s).replace(/ /g,'').toLowerCase();return children(all,parent,recursive).find(id=>normalize(all[id][byClass?'ClassName':'Name'])===normalize(name))||'';}
