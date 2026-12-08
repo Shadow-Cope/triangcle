@@ -5,6 +5,19 @@
 const TriancleTeamRuntime = (() => {
   let socket=null, options=null, stopped=false, reconnect=0, applying=false, connected=false, connectTimer=0;
   const rows=new Map(), ui=new Map();let lightsSignature="", outbound=[];
+  let prediction=null;
+  function predictedPlayer(){
+    if(!prediction?.state)return;
+    player.pos.fromArray(prediction.state.pos);player.vel.fromArray(prediction.state.vel);player.onGround=prediction.state.ground;
+  }
+  function step(dt){
+    if(!prediction?.state)return false;
+    const [mx,mz]=readMoveInput();player.moveX=mx;player.moveZ=mz;
+    if(prediction.advance(dt,{mx,mz,jump:!!keys.Space||jumpRequested}))jumpRequested=false;
+    player.prev.copy(player.pos);predictedPlayer();return true;
+  }
+  function render(target,dt){if(!prediction?.state)return false;target.fromArray(prediction.render(dt));return true}
+  function inputs(){return prediction?prediction.takeInputs():null}
   function send(value){if(stopped)return;if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(value));else if(outbound.length<64)outbound.push(value)}
   function event(kind,name){if(!options||applying)return;send({t:"teamEvent",kind,name:String(name??"")})}
   function hasServerScripts(){
@@ -17,6 +30,7 @@ const TriancleTeamRuntime = (() => {
     socket=null;outbound=[];
     NET.mode="local";NET.ws=null;NET.id=null;NET.status="local";
     window.__SERVER_RUNTIME__=false;
+    prediction=null;
     if(hasServerScripts())fxToast("Simulation server offline · server scripts are paused.");
   }
   function applyAction(action,persistent=false){
@@ -71,17 +85,21 @@ const TriancleTeamRuntime = (() => {
       }
       for(const action of merged.values())applyAction(action,true);
       for(const action of packet.actions||[])if(!packet.ui?.some(p=>JSON.stringify(p)===JSON.stringify(action)))applyAction(action);
+      prediction?.world(packet.parts||[]);
     } finally {applying=false;}
   }
   function applyPlayer(state){
-    const pos=new THREE.Vector3().fromArray(state.pos),distance=pos.distanceTo(player.pos);
-    if(distance>2.5||player.alive!==(state.health>0)){player.pos.copy(pos);player.prev.copy(pos)}
-    else if(distance>.15){player.pos.lerp(pos,.3);player.prev.copy(player.pos)}
     if(state.health<=0&&player.alive)killPlayer();else if(state.health>0&&!player.alive)respawn();
+    if(prediction&&prediction.reconcile(state)){predictedPlayer();player.prev.copy(player.pos)}
+    else if(!prediction){
+      const pos=new THREE.Vector3().fromArray(state.pos),distance=pos.distanceTo(player.pos);
+      if(distance>2.5){player.pos.copy(pos);player.prev.copy(pos)}
+      else if(distance>.15){player.pos.lerp(pos,.3);player.prev.copy(player.pos)}
+      player.onGround=state.ground;player.vel.y=state.vel[1];
+    }
     localAvatar.authoritativeFacing=state.facing;
     player.health=state.health;player.maxHealth=state.maxHealth;player.ff=state.ff;
     me.avatar.group.visible=state.health>0&&!state.hidden;
-    player.onGround=state.ground;player.vel.y=state.vel[1];
     CFG.WALK_SPEED=state.speed;CFG.JUMP_POWER=state.jumpPower;CFG.GRAVITY=state.gravity;paintVitals();
   }
   async function connect(){
@@ -97,8 +115,8 @@ const TriancleTeamRuntime = (() => {
     socket.onopen=()=>{
       clearTimeout(connectTimer);
       if(preview)connectTimer=setTimeout(()=>{if(!connected)goLocal()},30000);
-      send(options.teamId?{t:"teamJoin",teamId:options.teamId,playId:options.id,token,colors:myColors,items:WEAR.mine}:
-        {t:"gameJoin",gameId:options.gameId,preview:!!options.preview,previewId:options.previewId,map:options.preview?options.map:undefined,token,colors:myColors,items:WEAR.mine});
+      send(options.teamId?{t:"teamJoin",movement:1,teamId:options.teamId,playId:options.id,token,colors:myColors,items:WEAR.mine}:
+        {t:"gameJoin",movement:1,gameId:options.gameId,preview:!!options.preview,previewId:options.previewId,map:options.preview?options.map:undefined,token,colors:myColors,items:WEAR.mine});
     };
     socket.onmessage=ev=>{
       let packet;try{packet=JSON.parse(ev.data)}catch(_){return}
@@ -106,15 +124,15 @@ const TriancleTeamRuntime = (() => {
       else if(packet.t==="teamPlayer")applyPlayer(packet);
       else if(packet.t==="teamError"){console.warn("[Triancle server]",packet.message);if(preview)goLocal();else{stopped=true;fxToast(packet.message)}}
       else if(packet.t==="teamLog"){console.warn("[Server script]",packet.message);fxToast("A server script failed. Check the console.")}
-      else{if(packet.t==="welcome"){clearTimeout(connectTimer);connected=true;NET.status="online";NET.lastSig="";NET.idle=1;for(const value of outbound.splice(0))send(value)}onNetMessage(packet)}
+      else{if(packet.t==="welcome"){prediction=packet.movement===1?new RuntimeMovement.Prediction():null;prediction?.world(curGame.map?.parts||[]);clearTimeout(connectTimer);connected=true;NET.status="online";NET.lastSig="";NET.idle=1;for(const value of outbound.splice(0))send(value)}onNetMessage(packet)}
     };
     socket.onclose=()=>{clearTimeout(connectTimer);if(stopped)return;if(preview&&!connected){goLocal();return}NET.status="offline · reconnecting";NET.id=null;for(const id of Array.from(players.keys()))if(id!=="me")removePlayer(id);reconnect=setTimeout(connect,1800)};
     socket.onerror=()=>{clearTimeout(connectTimer);if(stopped)return;if(preview&&!connected)goLocal();else fxToast("Can't reach the simulation server.")};
   }
-  function start(value){options=value;window.__SERVER_RUNTIME__=true;stopped=false;connected=false;clearTimeout(connectTimer);outbound=[];rows.clear();for(const row of curGame.map?.parts||[])if(PART_MESHES.has(row[13]))rows.set(row[13],JSON.stringify(row));connect()}
+  function start(value){options=value;prediction=null;window.__SERVER_RUNTIME__=true;stopped=false;connected=false;clearTimeout(connectTimer);outbound=[];rows.clear();for(const row of curGame.map?.parts||[])if(PART_MESHES.has(row[13]))rows.set(row[13],JSON.stringify(row));connect()}
   document.addEventListener("click",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name],.ggScreen[data-name]');if(el)event("click",el.dataset.name)},true);
   document.addEventListener("mouseover",e=>{if(!options)return;const el=e.target.closest('.ggObj[data-name]');if(el&&!el.contains(e.relatedTarget))event("hover",el.dataset.name)},true);
   document.addEventListener("scroll",e=>{if(!options)return;const el=e.target.closest?.('.ggObj[data-name]');if(el)event("scroll",el.dataset.name)},true);
   window.addEventListener("pagehide",()=>{stopped=true;clearTimeout(reconnect);socket?.close()});
-  return {start,event,remote:(name,data)=>{if(options&&name.length<=64&&JSON.stringify(data??null).length<=8192)send({t:"remoteEvent",name,data})},active:()=>!!options,applying:()=>applying};
+  return {start,event,step,render,inputs,remote:(name,data)=>{if(options&&name.length<=64&&JSON.stringify(data??null).length<=8192)send({t:"remoteEvent",name,data})},active:()=>!!options,applying:()=>applying};
 })();

@@ -4060,6 +4060,7 @@ function physicsStep(dt) {
   if (!window.__SERVER_RUNTIME__ && PART_DYNAMICS.size) updatePartDynamics(dt);
   if (GUI_TWEENS.size) updateGuiTweens(dt);
   if (VAR_WATCHERS.length) checkVariableWatchers();
+  if(window.__SERVER_RUNTIME__&&TriancleTeamRuntime.step(dt))return;
   if (!player.alive) {
     jumpRequested=false;
     player.respawnTimer -= dt;
@@ -4763,6 +4764,7 @@ function frame(now) {
 
   // interpolated render position
   tmp.lerpVectors(player.prev, player.pos, alpha);
+  if(window.__SERVER_RUNTIME__)TriancleTeamRuntime.render(tmp,dt);
   player.stepOff *= Math.exp(-dt * CFG.STEP_SMOOTH);
   tmp.y += player.stepOff;
   charGroup.position.copy(tmp);
@@ -4824,13 +4826,13 @@ function frame(now) {
     const r2 = v => typeof v === "number" && window.TriancleRust && window.TriancleRust.networkRound ? window.TriancleRust.networkRound(v) : Math.round(v * 100) / 100;
     const msg = { t: "s", x: r2(charGroup.position.x), y: r2(charGroup.position.y - bodyY), z: r2(charGroup.position.z),
       f: r2(facing), a: [r2(ang.LeftArm), r2(ang.RightArm), r2(ang.LeftLeg), r2(ang.RightLeg)], al: player.alive ? 1 : 0, ff: player.ff > 0 ? 1 : 0, l: r2(lean), r: r2(roll), b: r2(bodyY) };
-    if(window.__SERVER_RUNTIME__){msg.mx=player.moveX;msg.mz=player.moveZ;msg.jump=!!keys.Space||jumpRequested;}
+    if(window.__SERVER_RUNTIME__){msg.mx=player.moveX;msg.mz=player.moveZ;msg.jump=!!keys.Space||jumpRequested;msg.inputs=TriancleTeamRuntime.inputs();}
     const sig = JSON.stringify([msg.x, msg.y, msg.z, msg.f, msg.a, msg.al, msg.ff, msg.l, msg.r,msg.mx,msg.mz,msg.jump]);
     NET.idle += NET.interval;
-    if (sig !== NET.lastSig || NET.idle >= 1) {      // idle players only send a 1 s heartbeat
+    if (msg.inputs?.length || sig !== NET.lastSig || NET.idle >= 1) {      // authoritative movement sends numbered fixed ticks even at rest
       NET.lastSig = sig; NET.idle = 0;
       netSend(msg);
-      if(!window.__SERVER_RUNTIME__||NET.status==="online")jumpRequested=false;
+      if(!window.__SERVER_RUNTIME__||msg.inputs===null&&NET.status==="online")jumpRequested=false;
     }
   }
 

@@ -22,6 +22,7 @@ enum Command {
     Purchase(String, String, bool),
 }
 struct Admission {
+    movement: bool,
     colors: Value,
     items: Value,
     user: String,
@@ -36,6 +37,7 @@ struct Admission {
     cap: usize,
 }
 struct Peer {
+    movement: Option<MovementInputs>,
     colors: Value,
     items: Value,
     socket: Player,
@@ -46,6 +48,82 @@ struct Peer {
     last_input: Instant,
     rate: Instant,
     count: u32,
+}
+#[derive(Clone, Copy)]
+struct MovementInput {
+    seq: u64,
+    direction: [f64; 2],
+    jump: bool,
+}
+struct MovementInputs {
+    queue: VecDeque<MovementInput>,
+    received: u64,
+    ack: u64,
+    credit: f64,
+    clock: Instant,
+}
+impl MovementInputs {
+    fn new() -> Self {
+        Self {
+            queue: VecDeque::new(),
+            received: 0,
+            ack: 0,
+            credit: 0.,
+            clock: Instant::now(),
+        }
+    }
+    fn receive(&mut self, values: &Value) {
+        let Some(values) = values.as_array().filter(|v| v.len() <= 32) else {
+            return;
+        };
+        // Validate the entire batch before advancing the sequence. WebSockets are
+        // ordered and reliable; gaps/duplicates must never buy simulation time.
+        let mut batch = Vec::new();
+        for value in values {
+            if value["seq"].as_u64().is_some_and(|s| s <= self.received) {
+                continue;
+            }
+            let Some(seq) = value["seq"]
+                .as_u64()
+                .filter(|s| *s == self.received + batch.len() as u64 + 1)
+            else {
+                return;
+            };
+            let (Some(x), Some(z)) = (value["mx"].as_f64(), value["mz"].as_f64()) else {
+                return;
+            };
+            if !x.is_finite() || !z.is_finite() || x.abs() > 1. || z.abs() > 1. {
+                return;
+            }
+            batch.push(MovementInput {
+                seq,
+                direction: [x, z],
+                jump: value["jump"] == true,
+            });
+        }
+        if let Some(last) = batch.last() {
+            self.received = last.seq
+        }
+        self.queue.extend(batch);
+        // Drop excess old commands after stalls rather than allowing a client to
+        // accumulate seconds of movement or exhaust room memory.
+        while self.queue.len() > 8 {
+            self.ack = self.queue.pop_front().unwrap().seq;
+        }
+    }
+    fn replenish(&mut self) {
+        self.credit = (self.credit + self.clock.elapsed().as_secs_f64()).min(0.1);
+        self.clock = Instant::now();
+    }
+    fn next(&mut self) -> Option<MovementInput> {
+        if self.credit + 1e-9 < 1. / 30. {
+            return None;
+        }
+        let input = self.queue.pop_front()?;
+        self.credit -= 1. / 30.;
+        self.ack = input.seq;
+        Some(input)
+    }
 }
 type Rooms = Mutex<HashMap<String, SyncSender<Command>>>;
 static ROOMS: OnceLock<Rooms> = OnceLock::new();
@@ -156,10 +234,22 @@ fn admit(message: &Value) -> Result<Admission, String> {
             .as_str()
             .filter(|s| s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric()))
             .ok_or("Invalid game ID.")?;
-        let secret = env::var("SUPABASE_SERVICE_ROLE_KEY").map_err(|_| {
-            "The simulation server needs its private Supabase service key configured."
-        })?;
-        let data:Value=client().post(format!("{url}/rest/v1/rpc/game_runtime_load")).header("apikey",&secret).bearer_auth(&secret)
+        let secret = env::var("SUPABASE_SERVICE_ROLE_KEY")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                "The simulation server needs its private Supabase service key configured."
+            })?;
+        let request = client()
+            .post(format!("{url}/rest/v1/rpc/game_runtime_load"))
+            .header("apikey", &secret);
+        // New Supabase secret keys are API keys, not bearer JWTs.
+        let request = if secret.starts_with("sb_secret_") {
+            request
+        } else {
+            request.bearer_auth(&secret)
+        };
+        let data:Value=request
             .json(&json!({"p_game":game})).send().and_then(|r|r.error_for_status()).and_then(|r|r.json())
             .map_err(|_|"Published server scripts are unavailable. Install supabase_server_runtime.sql on the server.")?;
         if !data["map"].is_object() {
@@ -189,6 +279,7 @@ fn admit(message: &Value) -> Result<Admission, String> {
         .unwrap_or_default();
     let owned = inventory(token, &id);
     Ok(Admission {
+        movement: message["movement"] == 1,
         colors: message["colors"].clone(),
         items: message["items"].clone(),
         user: id,
@@ -1711,7 +1802,10 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
                         .values()
                         .map(|p| json!({"id":p.socket.id,"name":p.name,"userId":p.user,"colors":p.colors,"items":p.items,"s":p.state}))
                         .collect();
-                    send_json(&socket, &json!({"t":"welcome","id":key,"players":existing}));
+                    send_json(
+                        &socket,
+                        &json!({"t":"welcome","id":key,"players":existing,"movement":1}),
+                    );
                     for p in peers.values() {
                         send_json(
                             &p.socket,
@@ -1738,6 +1832,7 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
                     peers.insert(
                         key,
                         Peer {
+                            movement: a.movement.then(MovementInputs::new),
                             colors: a.colors,
                             items: a.items,
                             socket,
@@ -1803,6 +1898,9 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
                     }
                     let kind = m["t"].as_str().unwrap_or("");
                     if kind == "s" {
+                        if let Some(inputs) = p.movement.as_mut() {
+                            inputs.receive(&m["inputs"]);
+                        }
                         let state = json!({"id":key,"f":num(&m["f"]).clamp(-100.,100.),"a":[num(&m["a"][0]).clamp(-10.,10.),num(&m["a"][1]).clamp(-10.,10.),num(&m["a"][2]).clamp(-10.,10.),num(&m["a"][3]).clamp(-10.,10.)],"l":num(&m["l"]).clamp(-2.,2.),"r":num(&m["r"]).clamp(-2.,2.),"b":num(&m["b"]).clamp(-2.,2.)});
                         p.state = state.clone();
                         p.last_input = Instant::now();
@@ -1815,9 +1913,11 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
                             if auto {
                                 avatar.facing = num(&m["f"]).clamp(-100., 100.);
                             }
-                            avatar.input =
-                                [num(&m["mx"]).clamp(-1., 1.), num(&m["mz"]).clamp(-1., 1.)];
-                            avatar.jumping = m["jump"] == true;
+                            if p.movement.is_none() {
+                                avatar.input =
+                                    [num(&m["mx"]).clamp(-1., 1.), num(&m["mz"]).clamp(-1., 1.)];
+                                avatar.jumping = m["jump"] == true;
+                            }
                         }
                     } else if kind == "chat" || kind == "died" {
                         if kind == "died" {
@@ -1933,7 +2033,29 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
             let mut life_events = vec![];
             for (id, avatar) in w.avatars.iter_mut() {
                 let was = avatar.reported_alive;
-                avatar.step(1. / 30., gravity, &parts, spawn, time);
+                if let Some(peer) = peers
+                    .values_mut()
+                    .find(|p| p.user == *id && p.movement.is_some())
+                {
+                    let inputs = peer.movement.as_mut().unwrap();
+                    inputs.replenish();
+                    while let Some(input) = inputs.next() {
+                        avatar.input = input.direction;
+                        avatar.jumping = input.jump;
+                        avatar.step(1. / 30., gravity, &parts, spawn, time);
+                    }
+                    // A suspended/disconnected client cannot freeze in mid-air.
+                    if peer.last_input.elapsed() > Duration::from_millis(200)
+                        && inputs.credit >= 1. / 30.
+                    {
+                        avatar.input = [0.; 2];
+                        avatar.jumping = false;
+                        avatar.step(1. / 30., gravity, &parts, spawn, time);
+                        inputs.credit -= 1. / 30.;
+                    }
+                } else {
+                    avatar.step(1. / 30., gravity, &parts, spawn, time);
+                }
                 if was != (avatar.health > 0.) {
                     life_events.push((id.clone(), if was { "death" } else { "respawn" }))
                 }
@@ -2060,7 +2182,7 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
                 if let Some(a) = w.avatars.get(&p.user) {
                     send_json(
                         &p.socket,
-                        &json!({"t":"teamPlayer","pos":a.pos,"vel":a.vel,"health":a.health,"maxHealth":a.max_health,"ground":a.ground,"speed":a.speed,"jumpPower":a.jump,"ff":a.ff,"gravity":w.gravity,"hidden":a.hidden,"facing":a.facing,"autoRotate":w.rigs.get(&p.user).is_none_or(|r|r.nodes["Humanoid"]["AutoRotate"]!=false)}),
+                        &json!({"t":"teamPlayer","ack":p.movement.as_ref().map(|m|m.ack),"received":p.movement.as_ref().map(|m|m.received),"pos":a.pos,"vel":a.vel,"health":a.health,"maxHealth":a.max_health,"ground":a.ground,"speed":a.speed,"jumpPower":a.jump,"ff":a.ff,"gravity":w.gravity,"frozen":w.time<a.frozen,"hidden":a.hidden,"facing":a.facing,"autoRotate":w.rigs.get(&p.user).is_none_or(|r|r.nodes["Humanoid"]["AutoRotate"]!=false)}),
                     );
                     let mut state = p.state.clone();
                     state["t"] = json!("s");
@@ -2100,6 +2222,46 @@ fn gui_exists(list: &Value, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn movement_inputs_validate_order_bound_memory_and_enforce_server_time() {
+        let mut inputs = MovementInputs::new();
+        inputs.receive(&json!([{"seq":1,"mx":1.,"mz":0.,"jump":true,"dt":1000.}]));
+        assert!(
+            inputs.next().is_none(),
+            "Client durations cannot buy server time"
+        );
+        inputs.credit = 1. / 30.;
+        let first = inputs.next().unwrap();
+        assert_eq!(first.seq, 1);
+        assert!(first.jump);
+        inputs.receive(&json!([{"seq":1,"mx":1.,"mz":0.}]));
+        inputs.receive(&json!([{"seq":3,"mx":1.,"mz":0.}]));
+        inputs.receive(&json!([{"seq":2,"mx":2.,"mz":0.}]));
+        inputs.receive(&json!([{"seq":2,"mx":1.,"mz":0.},{"seq":4,"mx":1.,"mz":0.}]));
+        assert_eq!(inputs.received, 1);
+        assert!(inputs.queue.is_empty());
+        inputs.receive(&json!([{"seq":1,"mx":1.,"mz":0.},{"seq":2,"mx":1.,"mz":0.}]));
+        inputs.receive(&json!([{"seq":2,"mx":1.,"mz":0.}]));
+        assert_eq!(inputs.received, 2);
+        assert_eq!(
+            inputs.queue.len(),
+            1,
+            "Overlapping retries are queued only once"
+        );
+        for seq in 3..=100 {
+            inputs.receive(&json!([{"seq":seq,"mx":1.,"mz":0.}]))
+        }
+        assert_eq!(inputs.queue.len(), 8);
+        assert_eq!(inputs.ack, 92);
+        inputs.credit = 0.1;
+        for seq in 93..=95 {
+            assert_eq!(inputs.next().unwrap().seq, seq)
+        }
+        assert!(
+            inputs.next().is_none(),
+            "Even a burst of valid inputs has a server-time budget"
+        );
+    }
     #[test]
     fn raycasts_handle_obstructions_ignored_parts_and_clearance() {
         let rows = map()["parts"].as_array().unwrap().clone();

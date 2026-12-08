@@ -34,7 +34,7 @@ const testClient=`(()=>{
    let data;
    if(req.url==='/auth/v1/user'){if(admissionGate)await admissionGate;if(![owner,builder,stranger].includes(user))throw Error('unauthorized');data={id:user,user_metadata:{username:user===owner?'Owner':'Builder'}};}
    else if(req.url==='/rest/v1/rpc/game_runtime_load'){
-    if(user!=='test-service')throw Error('service role required');data=(await db.query('select game_runtime_load($1) result',[JSON.parse(input).p_game])).rows[0].result;
+    if(req.headers.apikey!=='sb_secret_fixture_only'||req.headers.authorization)throw Error('Secret API key must be passed as apikey, not as a bearer JWT');data=(await db.query('select game_runtime_load($1) result',[JSON.parse(input).p_game])).rows[0].result;
    }
    else if(req.url.startsWith('/rest/v1/badges'))data=(await as(user,"select badge from badges where user_id=$1 and badge='alpha'",[user])).rows;
    else if(req.url.startsWith('/rest/v1/rpc/'))data=await rpc(user,req.url.split('/').at(-1),JSON.parse(input||'{}'));
@@ -49,7 +49,7 @@ const testClient=`(()=>{
  const root=path.resolve(__dirname,'..');
  const testTarget=path.join(root,'rust/triancle-server/target/team-tests');
  execFileSync('cargo',['build','--manifest-path',path.join(root,'rust/triancle-server/Cargo.toml'),'--target-dir',testTarget],{cwd:root,stdio:'pipe'});
- const server=spawn(path.join(testTarget,'debug/triancle-server'+(process.platform==='win32'?'.exe':'')),[],{cwd:root,env:{...process.env,PORT:String(port),HOST:'127.0.0.1',SUPABASE_URL:'http://127.0.0.1:'+authServer.address().port,SUPABASE_ANON_KEY:'test',SUPABASE_SERVICE_ROLE_KEY:'test-service',TRIANCLE_ROOT:root},windowsHide:true,stdio:'pipe'});
+ const server=spawn(path.join(testTarget,'debug/triancle-server'+(process.platform==='win32'?'.exe':'')),[],{cwd:root,env:{...process.env,PORT:String(port),HOST:'127.0.0.1',SUPABASE_URL:'http://127.0.0.1:'+authServer.address().port,SUPABASE_ANON_KEY:'test',SUPABASE_SERVICE_ROLE_KEY:'sb_secret_fixture_only',TRIANCLE_ROOT:root},windowsHide:true,stdio:'pipe'});
  baseURL='http://127.0.0.1:'+port;
  for(let i=0;i<60;i++){try{if((await fetch(baseURL+'/healthz')).ok)break}catch(_){}await new Promise(r=>setTimeout(r,100))}
  const runtimeLogs=[],errors=[],offline=new Set(),lostAck=new Set(),channels=new Map();
@@ -78,8 +78,17 @@ const testClient=`(()=>{
    const result=await as(user,sql,args);return {data:r.single?result.rows[0]||null:result.rows};
   }catch(e){return {error:{message:e.message}}}
  }
- async function actor(user){
+ async function actor(user,delayed=false){
   const context=await browser.newContext({viewport:{width:1500,height:1000}});
+  if(delayed){
+   await context.routeWebSocket(baseURL.replace('http','ws')+'/',ws=>{
+    const server=ws.connectToServer();
+    // Preserve WebSocket ordering while varying each direction's delay.
+    const relay=target=>{let due=0,count=0,chain=Promise.resolve();return message=>{due=Math.max(due,Date.now()+80+(++count%5)*20);const delivery=due;chain=chain.then(()=>new Promise(resolve=>setTimeout(resolve,Math.max(0,delivery-Date.now())))).then(()=>{try{target.send(message)}catch(_){}})}};
+    const toServer=relay(server);let dropped=false;
+    ws.onMessage(message=>{const p=JSON.parse(String(message));if(!dropped&&p.t==='s'&&p.inputs?.length){dropped=true;return}toServer(message)});server.onMessage(relay(ws));
+   });
+  }
   await context.addInitScript(({user})=>{window.testUser={id:user,user_metadata:{username:user.startsWith('1')?'Owner':'Builder'}}},{user});
   await context.route(/cdn\.jsdelivr\.net\/npm\/@supabase\//,r=>r.fulfill({contentType:'text/javascript',body:testClient}));
   await context.route(/https:\/\/[^/]*supabase\.co\//,r=>r.abort());
@@ -108,6 +117,10 @@ const testClient=`(()=>{
  const wait=async(page,fn,arg)=>page.waitForFunction(fn,arg,{timeout:15000});
  try{
   const a=await actor(owner),b=await actor(builder);
+  if(process.env.TRIANCLE_MOVEMENT_ONLY){
+   const delayed=await actor(owner,true);await require('./playtest-movement.cjs')(delayed.page);await delayed.context.close();
+   assert.deepEqual(errors,[]);return;
+  }
   if(process.env.TRIANCLE_PRESENTATION_ONLY){
    await require('./playtest-presentation.cjs')(a.page,()=>{let unlock;admissionGate=new Promise(resolve=>{unlock=resolve});return()=>{admissionGate=null;unlock()}});
    assert.deepEqual(errors,[]);return;
@@ -376,6 +389,7 @@ end)`);
   await solo.waitForFunction(()=>localAvatar.rig.Head.children[0].material.color.getHexString()==='123456');
   await a.page.evaluate(()=>StudioEditor.stopPlay());
   await require('./playtest-presentation.cjs')(a.page,()=>{let unlock;admissionGate=new Promise(resolve=>{unlock=resolve});return()=>{admissionGate=null;unlock()}});
+  const delayed=await actor(owner,true);await require('./playtest-movement.cjs')(delayed.page);await delayed.context.close();
   // Public players download a sanitized map. The server independently loads the
   // private source and never accepts a client's replacement code or world state.
   const publishedMap=(await rpc(owner,'studio_team_snapshot',{p_team:team.id})).play.map;

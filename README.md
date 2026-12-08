@@ -71,6 +71,13 @@ available as a temporary fallback; it is no longer the default.
 Deploy the Rust web service in `render.yaml` for published games and Studio playtests.
 Keep the Supabase URL and public anon key configured. Set `SUPABASE_SERVICE_ROLE_KEY`
 as a private server environment variable; it must never go in frontend config or Git.
+In Render, select the Rust **Web Service**, open **Environment**, and add that
+variable with your Supabase project's secret key (`sb_secret_...`) or legacy
+`service_role` key. Choose **Save, rebuild, and deploy**. An unset or blank value
+causes the "private Supabase service key" message when joining a published game.
+The public publishable/anon key cannot replace it. The static frontend needs
+only its public key. See [Render environment variables](https://render.com/docs/configure-environment-variables)
+and [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys).
 Run `supabase_server_runtime.sql` after the drafts and Team Create migrations.
 
 The migration moves published executable Script sources into a private schema and
@@ -105,6 +112,16 @@ then redeploy the frontend. A 404 from `/game-runtime` means that address is not
 serving this simulation backend. Published games also need the private service
 key and SQL migration described above; Studio preview admission does not need
 that service key. Render setup reference: https://render.com/docs/web-services
+
+Native movement uses numbered fixed-tick inputs, server acknowledgements, and
+client prediction with replay of inputs the server has not processed yet. Late
+snapshots do not reset a live jump or drag the player back to an old position.
+Collision, movement speed, health, freezes and teleports remain server controlled;
+the client never supplies authoritative positions or simulation durations.
+Deploy both the Rust service and frontend for this protocol. Older clients retain
+the previous movement protocol during a rolling deployment. Regression coverage:
+`node tests/playtest-movement.cjs` uses real Studio iframes and the Rust server with
+160–320 ms simulated round-trip latency and jitter, with and without Script objects.
 
 ## Scene joints and selection
 
