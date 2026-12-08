@@ -1998,6 +1998,41 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
                 objects.sync(map);
             }
             let objects = w.objects.snapshot();
+            let mut hidden = w.objects.private_ids();
+            if let Some(hierarchy) = w.map["hierarchy"].as_object() {
+                loop {
+                    let before = hidden.len();
+                    for (id, parent) in hierarchy {
+                        if !w.objects.nodes.contains_key(id) && hidden.contains(&text(parent)) {
+                            hidden.insert(id.clone());
+                        }
+                    }
+                    if hidden.len() == before {
+                        break;
+                    }
+                }
+            }
+            let private_names: HashSet<_> = w
+                .rows()
+                .iter()
+                .filter(|r| hidden.contains(&text(&r[16])))
+                .map(|r| text(&r[13]))
+                .collect();
+            let lights: Vec<_> = w.map["lights"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|l| {
+                    !hidden.contains(&text(&l["id"])) && !private_names.contains(&text(&l["part"]))
+                })
+                .cloned()
+                .collect();
+            let parts: Vec<_> = w
+                .rows()
+                .iter()
+                .filter(|r| !hidden.contains(&text(&r[16])))
+                .collect();
+            let parts = json!(parts);
             let mut actions = std::mem::take(&mut w.actions);
             if mode == "published" {
                 for action in actions.iter().filter(|a| a["kind"] == "log") {
@@ -2018,7 +2053,7 @@ fn run(id: &str, map: Value, rx: mpsc::Receiver<Command>, tx: SyncSender<Command
                     .iter()
                     .map(|(id, r)| (id.clone(), r.snapshot()))
                     .collect();
-                let packet = json!({"t":"teamState","parts":w.map["parts"],"lights":w.map["lights"],"vars":w.map["vars"],"ui":ui,"actions":actions,"time":w.time,"inputs":w.inputs,"rigs":rigs,"objects":objects});
+                let packet = json!({"t":"teamState","parts":parts,"lighting":w.map["lighting"],"lights":lights,"vars":w.map["vars"],"ui":ui,"actions":actions,"time":w.time,"inputs":w.inputs,"rigs":rigs,"objects":objects});
                 send_json(&p.socket, &packet);
             }
             for p in peers.values() {

@@ -107,8 +107,20 @@ const testClient=`(()=>{
  const wait=async(page,fn,arg)=>page.waitForFunction(fn,arg,{timeout:15000});
  try{
   const a=await actor(owner),b=await actor(builder);
+  await a.page.evaluate(()=>{
+   const apply=SceneLighting.apply;SceneLighting.apply=(...args)=>{const result=apply(...args);window.lightingPreview={sun:args[3].intensity,exposure:args[1].toneMappingExposure,shadows:args[3].castShadow,fog:args[0].fog.far};return result;};
+  });
   await a.page.evaluate(({gravityServer,gravityClient})=>{
    const g=studioNewGame('Team workshop');StudioEditor.open(g);
+   StudioEditor.pluginAddScript('Script','ServiceLogic','ServerScriptService',`local service=game:GetService("ServerScriptService")
+assert(service:FindFirstChild("ServiceLogic"),"Server scripts must find their service")
+local lighting=game:GetService("Lighting")
+assert(lighting.ClassName=="Lighting","Lighting must be a service")
+game.setVar("ServiceReady","yes")
+game.onServerEvent("LightingProbe",function() lighting.ClockTime=19;lighting.FogStart=25;game.setVar("LightingChanged","yes") end)`);
+   const privateFolder=StudioEditor.pluginAddFolder('PrivateServerFolder','ServerScriptService');
+   StudioEditor.pluginAddScript('LocalScript','PrivateClient',privateFolder,'error("PRIVATE_SERVICE_SOURCE_SENTINEL")');
+   StudioEditor.pluginAddScript('Script','ServiceBlocks','ServerScriptService','');const serviceBlocks=InstanceTree.nodes(g.map).find(n=>n.name==='ServiceBlocks');serviceBlocks.mode='blocks';serviceBlocks.blocks=[{type:'onStart',args:{}},{type:'setLighting',args:{lightingProp:'ShadowSoftness',value:'.8'}}];
    const props=StudioEditor.pluginAddObject('Folder','Grabbable','workspace');
    StudioEditor.pluginAddPart('GravityCrate','Block',4,7,2,3,3,3);
    StudioEditor.pluginSetPartParent('GravityCrate',props);StudioEditor.pluginSetPart('GravityCrate','Anchored',false);
@@ -179,12 +191,28 @@ game.onCharacterAdded(function(character)
 end)`);
    StudioEditor.pluginAddScript('Script','BlocksEditing','workspace','');const blocksEditing=StudioEditor.game.map.workspaceScripts.find(n=>n.name==='BlocksEditing');blocksEditing.mode='blocks';blocksEditing.blocks=[{id:'be-start',type:'onStart',args:{}},{id:'be-loop',type:'repeat',args:{n:'3'},body:[{id:'be-wait',type:'wait',args:{n:'1'}}]}];
   },{gravityServer:fs.readFileSync(path.join(root,'examples/gravity-gun/Server.lua'),'utf8'),gravityClient:fs.readFileSync(path.join(root,'examples/gravity-gun/Client.lua'),'utf8')});
+  assert.equal(await a.page.locator('#stTree [data-service="serverScriptService"]').count(),1);
+  await a.page.locator('#stTree [data-service="lighting"]').click();
+  await a.page.locator('#stProps input[type="number"][data-lighting="ClockTime"]').fill('21');
+  assert.equal(await a.page.evaluate(()=>lightingPreview.sun),0);
+  assert.equal(await a.page.locator('#stProps input[type="range"][data-lighting="ClockTime"]').inputValue(),'21');
+  await a.page.locator('#stProps input[type="number"][data-lighting="ExposureCompensation"]').fill('1');
+  assert.equal(await a.page.evaluate(()=>lightingPreview.exposure),2);
+  await a.page.locator('#stProps input[type="checkbox"][data-lighting="GlobalShadows"]').uncheck();
+  assert.equal(await a.page.evaluate(()=>lightingPreview.shadows),false);
+  await a.page.locator('#stProps input[type="number"][data-lighting="ClockTime"]').fill('14');
+  assert.ok(await a.page.evaluate(()=>lightingPreview.sun)>0);
   await a.page.locator('#stTeam').click();await a.page.locator('[data-team="start"]').click();
   await wait(a.page,()=>StudioTeam.isActive());
   const team=(await db.query('select * from studio_teams')).rows[0];
   await b.page.evaluate(token=>StudioTeam.joinSession(token,true),team.invite_token);
   await wait(b.page,()=>StudioTeam.isActive());
   assert.equal(await b.page.evaluate(()=>StudioEditor.game.id),await a.page.evaluate(()=>StudioEditor.game.id));
+  for(const p of [a.page,b.page]){if(await p.locator('#stTeamPanel').isVisible())await p.locator('#stTeamClose').click();await p.locator('#stTree [data-service="lighting"]').click();}
+  await Promise.all([a.page.locator('#stProps input[type="number"][data-lighting="Brightness"]').fill('3'),b.page.locator('#stProps input[type="number"][data-lighting="FogEnd"]').fill('750')]);
+  await Promise.all([a.page.evaluate(()=>StudioTeam.flush()),b.page.evaluate(()=>StudioTeam.flush())]);
+  for(const p of [a.page,b.page])await p.locator('#stTree [data-service="lighting"]').click();
+  for(const p of [a.page,b.page])await wait(p,()=>StudioEditor.game.map.lighting.Brightness===3&&StudioEditor.game.map.lighting.FogEnd===750);
   for(const p of [a.page,b.page]){try{await wait(p,()=>StudioTeamMarkers.positions().length===1)}catch(e){console.error('Marker diagnostics',await p.evaluate(()=>({info:StudioTeam.info(),camera:StudioEditor.teamCamera(),markers:StudioTeamMarkers.positions()})),errors);throw e}}
   await a.page.locator('#stCanvas').click({position:{x:400,y:220}});await a.page.keyboard.down('w');
   await wait(b.page,()=>StudioTeamMarkers.positions()[0]?.[2]<33);await a.page.keyboard.up('w');
@@ -250,6 +278,12 @@ end)`);
   assert.equal(denied,true,'a known room ID does not grant access');
   await frames[0].waitForFunction(()=>String(scriptVar(guiLayerMap,'Starts'))==='1');await frames[1].waitForFunction(()=>String(scriptVar(guiLayerMap,'Starts'))==='1');
   for(const frame of frames){
+   await frame.waitForFunction(()=>scriptVar(guiLayerMap,'ServiceReady')==='yes');
+   assert.equal(await frame.evaluate(()=>Object.values(WorldObjectRuntime.snapshot()).some(n=>n.Name==='ServiceLogic'||n.Name==='PrivateServerFolder')),false);
+   assert.equal(await frame.evaluate(()=>WorldObjectRuntime.snapshot().lighting.Brightness),3);
+   assert.equal(await frame.evaluate(()=>WorldObjectRuntime.snapshot().lighting.ShadowSoftness),.8);
+  }
+  for(const frame of frames){
    await frame.waitForFunction(()=>scriptVar(guiLayerMap,'RigReady')==='yes'&&scriptVar(guiLayerMap,'LocalCharacter')==='Part');
    await frame.waitForFunction(()=>localAvatar.rig.ServerHat?.visible&&Math.abs(localAvatar.rig.RightArm.quaternion.z)>.1);
    assert.equal(await frame.evaluate(()=>localAvatar.rig.Head.children[0].material.color.getHexString()),'40ccaa');
@@ -295,6 +329,12 @@ end)`);
   await frames[0].evaluate(()=>TriancleTeamRuntime.remote('MoveAssembly',{action:'clearProp'}));
   await frames[0].waitForFunction(()=>scriptVar(guiLayerMap,'GravityCleared')==='yes');
   console.log('Gravity gun checks passed: viewport picking, client aiming, replicated lifting, exclusive ownership, authenticated identity and drop/restored physics.');
+  await frames[0].evaluate(()=>TriancleTeamRuntime.remote('LightingProbe',{}));
+  for(const frame of frames)await frame.waitForFunction(()=>WorldObjectRuntime.snapshot().lighting.ClockTime===19&&scene.fog.near===25);
+  await frames[0].evaluate(async()=>startCodeScript({name:'LocalLighting',class:'LocalScript',code:'local ok=pcall(function() game:GetService("ServerScriptService") end);assert(not ok,"Private service must reject client access");game.Lighting.ClockTime=10;game.Lighting.FogColor="#123456";game.setVar("LocalLightingReady","yes")'},guiLayerMap));
+  await frames[0].waitForFunction(()=>scriptVar(guiLayerMap,'LocalLightingReady')==='yes'&&scene.fog.color.getHexString()==='123456');
+  assert.equal(await frames[1].evaluate(()=>WorldObjectRuntime.snapshot().lighting.ClockTime),19);
+  assert.notEqual(await frames[1].evaluate(()=>scene.fog.color.getHexString()),'123456');
   await frames[0].locator('[data-name="AdminPanel"]').waitFor({state:'visible'});
   assert.equal(await frames[1].locator('[data-name="AdminPanel"]').isVisible(),false);
   for(const frame of frames){await frame.evaluate(async owner=>{
@@ -338,6 +378,8 @@ end)`);
   await db.query('insert into custom_games(id,created_by,name,owner_name,map,max_players) values($1,$2,$3,$4,$5,12)',['cruntime',owner,'Secure runtime','Owner',JSON.stringify(publishedMap)]);
   await db.query('insert into gamepasses(id,game_id,name,price) values($1,$2,$3,10)',[publishedPass,'cruntime','Secure pass']);
   const publicMap=JSON.parse((await as(builder,"select map from custom_games where id='cruntime'")).rows[0].map);
+  assert.equal(JSON.stringify(publicMap).includes('PRIVATE_SERVICE_SOURCE_SENTINEL'),false);
+  assert.equal(JSON.stringify(publicMap).includes('PrivateServerFolder'),false);
   assert.equal(JSON.stringify(publicMap).includes('SERVER_PRIVATE_SENTINEL'),false);
   const c=await actor(stranger);await c.page.goto(baseURL+'/index.html',{waitUntil:'networkidle'});
   await c.page.evaluate(map=>{acct.user=testUser;acct.username='Stranger';const g=addCustomEntry('cruntime','Secure runtime','Owner','','',map);curGame=g;startGame(true)},publicMap);
@@ -358,6 +400,7 @@ end)`);
     ws.onmessage=e=>{const p=JSON.parse(e.data);if(p.t==='teamState'&&p.vars.Starts){clearTimeout(timer);ws.close();resolve(p.vars)}};
   }),{token:builder});assert.equal(injected.Injected,undefined);assert.equal(String(injected.Starts),'1');
   console.log('Server runtime checks passed: native solo/published execution, private sources/variables, authenticated remotes, targeted replies, replicated rigs/welds, forged rig/source/purchase rejection and verified ownership.');
+  console.log('Studio services checks passed: hierarchy roots, Lighting controls/live preview, concurrent property sync, server scripting, private contents and replicated Lighting changes.');
   assert.deepEqual(errors,[]);
   console.log('Team browser checks passed: durable concurrent editing/recovery, script leases, separate team project tab, camera buddies, Rust-authenticated team rooms, one server script execution, shared physics/movement, isolated admin UI, Code/Blocks account IDs, forged-ID rejection and private test gamepasses.');
  }finally{await browser.close();server.kill();await new Promise(r=>authServer.close(r));await db.close()}

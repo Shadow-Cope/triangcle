@@ -3,7 +3,7 @@
 /* A shared hierarchy over the legacy map arrays. IDs, not class whitelists,
    determine parenting. Older maps need no migration or destructive conversion. */
 const InstanceTree = (() => {
-  const roots = ["workspace", "starterGui", "replicatedStorage"];
+  const roots = ["workspace", "starterGui", "replicatedStorage", "serverScriptService", "lighting"];
   const nodeLists = {gui:"starterGui",workspaceScripts:"workspace",replicatedStorage:"replicatedStorage"};
   const visual = new Set(["ScreenGui","Frame","ScrollingFrame","TextLabel","TextButton","TextBox","ImageLabel","ImageButton"]);
   const modifiers = new Set(["UICorner","UIStroke","UIGradient","UIAspectRatioConstraint","UIScale","UIPadding","UIListLayout","UIGridLayout"]);

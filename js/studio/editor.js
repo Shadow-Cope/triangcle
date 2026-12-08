@@ -120,6 +120,7 @@ const StudioEditor = (function () {
   }
   function markDirty() {
     syncJointPreview();
+    if(game?.map&&studioHemi)SceneLighting.apply(scene,renderer,studioHemi,studioSun,game.map.lighting);
     dirty = true;
     const team = window.StudioTeam;
     if (team && team.isActive && team.isActive()) paintStatus("team"); else paintStatus("dirty");
@@ -403,6 +404,7 @@ const StudioEditor = (function () {
   }
 
   function buildWorld(map) {
+    if(studioHemi)SceneLighting.apply(scene,renderer,studioHemi,studioSun,map.lighting);
     objectSelection.clear();selectionAnchor=null;
     jointAssembly = new JointObjects.Assembly();
     ensureGui();
@@ -530,6 +532,7 @@ const StudioEditor = (function () {
       lights: game.map.lights || [],
       vars: game.map.vars || {},
       hierarchy: game.map.hierarchy || {},
+      lighting: game.map.lighting || {},
     });
   }
 
@@ -569,6 +572,7 @@ const StudioEditor = (function () {
     applying = true;
     try {
       game.map.hierarchy = data.hierarchy || {};
+      game.map.lighting = data.lighting || {};
       game.map.parts = data.parts;
       game.map.gui = Array.isArray(data.gui) ? data.gui : [];
       game.map.replicatedStorage = Array.isArray(data.replicatedStorage) ? data.replicatedStorage : [];
@@ -828,8 +832,10 @@ const StudioEditor = (function () {
      ===================================================================== */
   const SERVICE_ROWS = [
     { key: "workspace", name: "Workspace" },
+    { key: "serverScriptService", name: "ServerScriptService" },
     { key: "replicatedStorage", name: "ReplicatedStorage" },
     { key: "starterGui", name: "StarterGUI" },
+    { key: "lighting", name: "Lighting" },
   ];
   const FOLDER_ICON = '<svg class="rsTreeIco" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
   const PART_ICON = '<svg class="rsTreeIco" viewBox="0 0 24 24"><path d="M4 9h16v10H4zM4 9l3-3h10l3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
@@ -870,7 +876,7 @@ const StudioEditor = (function () {
   let selGui = null, selService = null, guiSeq = 0, guiDrag = null, insertTarget = null;
   let selContainer = null, containerSeq = 0, selPrompt = null, promptSeq = 0;
   let selLight = null, lightSeq = 0;
-  const expanded = { workspace: true, replicatedStorage: true, starterGui: true };
+  const expanded = { workspace: true, replicatedStorage: true, starterGui: true, serverScriptService:true, lighting:true };
 
   function ensureGui() {
     if (!game || !game.map) return;
@@ -980,7 +986,7 @@ const StudioEditor = (function () {
 
   function listKeyOf(node) {
     const service = InstanceTree.read(game.map).service(node.id);
-    return service === "workspace" ? "workspaceScripts" : service === "replicatedStorage" ? "replicatedStorage" : "gui";
+    return service === "replicatedStorage" ? "replicatedStorage" : service === "starterGui" ? "gui" : "workspaceScripts";
   }
 
   function listByKey(key) {
@@ -1052,7 +1058,7 @@ const StudioEditor = (function () {
   function targetParentId(target) {
     if (!target) return selGui?.id || selContainer?.id || selected?.row[16] || selLight?.id || selPrompt?.id || selService || "workspace";
     if (target.kind === "service") return target.key;
-    if (["workspace", "starterGui", "replicatedStorage"].includes(target.kind)) return target.kind;
+    if (InstanceTree.roots.includes(target.kind)) return target.kind;
     if (target.kind === "part") return target.part.row[16];
     return target.node?.id || target.id || "workspace";
   }
@@ -1536,7 +1542,7 @@ const StudioEditor = (function () {
     return game.map.containers;
   }
   function containerById(id) { return ensureContainers().find(c => c.id === id) || null; }
-  function containerName(id) { const g=InstanceTree.read(game.map),e=g.entries.get(id);return e?InstanceTree.name(e):({workspace:"Workspace",starterGui:"StarterGUI",replicatedStorage:"ReplicatedStorage"}[id]||""); }
+  function containerName(id) { const g=InstanceTree.read(game.map),e=g.entries.get(id);return e?InstanceTree.name(e):(SERVICE_ROWS.find(s=>s.key===id)?.name||""); }
   function instanceParentName(id) { const g=InstanceTree.read(game.map);return containerName(g.entries.get(id)?.parent); }
   function ensurePrompts() {
     if (!game || !game.map) return [];
@@ -1649,7 +1655,7 @@ const StudioEditor = (function () {
     for (const svc of SERVICE_ROWS) {
       const kids = g.children.get(svc.key) || [], open = expanded[svc.key] !== false;
       html += '<div class="rsTreeRow rsServiceRow' + (selService === svc.key ? ' on' : '') + '" data-service="' + svc.key + '" role="treeitem" tabindex="-1" aria-label="' + esc(svc.name) + '">'
-        + twisty(svc.key, kids.length > 0) + FOLDER_ICON + '<span class="rsTreeName">' + svc.name + '</span>' + insertBtn("service:" + svc.key, "", "Insert object into " + svc.name) + '</div>';
+        + twisty(svc.key, kids.length > 0) + (svc.key==="lighting"?LIGHT_ICON:svc.key==="serverScriptService"?GUI_ICON.Script:FOLDER_ICON) + '<span class="rsTreeName">' + svc.name + '</span>' + insertBtn("service:" + svc.key, "", "Insert object into " + svc.name) + '</div>';
       if (open && kids.length) html += '<div class="rsTreeKids">' + kids.map(e => instanceRowHtml(e, 1, g)).join("") + '</div>';
     }
     box.innerHTML = html;
@@ -1960,13 +1966,24 @@ const StudioEditor = (function () {
   }
 
   function renderServiceProps(box, key) {
+    if(key==="lighting"){
+      const settings=SceneLighting.normalize(game.map.lighting);let html='<div class="rsPropGroup">Lighting</div>';
+      for(const [name,v]of Object.entries(settings)){
+        const range=SceneLighting.ranges[name],attr='data-lighting="'+name+'"';
+        html+='<div class="rsPropRow"><span class="rsPropLabel">'+name+'</span>';
+        if(range)html+='<span class="rsNumberControl"><input type="range" '+attr+' min="'+range[0]+'" max="'+range[1]+'" step="'+range[2]+'" value="'+v+'"><input type="number" '+attr+' min="'+range[0]+'" max="'+range[1]+'" step="'+range[2]+'" value="'+v+'"></span>';
+        else html+='<input type="'+(typeof v==="boolean"?'checkbox':'color')+'" '+attr+' '+(typeof v==="boolean"?(v?'checked':''):'value="'+v+'"')+'>';
+        html+='</div>';
+      }
+      box.innerHTML=html;return;
+    }
     const svc = SERVICE_ROWS.find(row => row.key === key);
-    const count = key === "workspace" ? parts.length : key === "starterGui" ? GUI_ROOTS().length : (game.map.replicatedStorage || []).length;
+    const count = (InstanceTree.read(game.map).children.get(key)||[]).length;
     box.innerHTML = '<div class="rsPropGroup">Service</div>'
       + '<div class="rsPropRow"><span class="rsPropLabel">Name</span><span class="rsPropVal">' + esc(svc ? svc.name : key) + "</span></div>"
       + '<div class="rsPropRow"><span class="rsPropLabel">Class</span><span class="rsPropVal">' + esc(svc ? svc.name : key) + "</span></div>"
       + '<div class="rsPropRow"><span class="rsPropLabel">Children</span><span class="rsPropVal">' + count + "</span></div>"
-      + '<div class="rsPropsEmpty" style="padding:12px 0 0">Use the + button on this row to insert objects.</div>';
+      ;
   }
 
   function onGuiProp(input) {
@@ -2407,6 +2424,7 @@ const StudioEditor = (function () {
     flashScreen: { cat: "world", label: "flash the screen {color} for {seconds} seconds", args: { color: "#ffffff", seconds: "0.5" } },
     setFog: { cat: "world", label: "set fog to {color} near {near} far {far}", args: { color: "#aab4bb", near: "50", far: "300" } },
     setSky: { cat: "world", label: "set sky color to {color}", args: { color: "#8fb8f0" } },
+    setLighting: {cat:"world",label:"set Lighting {lightingProp} to {value}",args:{lightingProp:"ClockTime",value:"14"}},
     launchPlayer: { cat: "world", label: "launch player with {x} {y} {z}", args: { x: "0", y: "50", z: "0" } },
     freezePlayer: { cat: "world", label: "freeze player for {seconds} seconds", args: { seconds: "3" } },
     setInvisible: { cat: "world", label: "make player invisible {on}", args: { on: "true" } },
@@ -2718,6 +2736,7 @@ const StudioEditor = (function () {
       return '<select class="blkInput"' + common + ">" + SHAPES.map((name, i) => '<option value="' + i + '"' + (String(i) === String(value) ? " selected" : "") + ">" + esc(name) + "</option>").join("") + "</select>";
     }
     if (key === "prop") return '<select class="blkInput"' + common + ">" + optionList(BLOCK_PROPS, value || "Text") + "</select>";
+    if (key === "lightingProp") return '<select class="blkInput"' + common + ">" + optionList(Object.keys(SceneLighting.defaults), value || "ClockTime") + "</select>";
     if (key === "promptProp") return '<select class="blkInput"' + common + ">" + optionList(["ActionText", "ObjectText", "Enabled", "HoldDuration", "MaxActivationDistance", "KeyboardKey"], value || "ActionText") + "</select>";
     if (key === "partProp") return '<select class="blkInput"' + common + ">" + optionList(["Color", "Transparency", "Anchored", "CanCollide", "Material"], value || "Transparency") + "</select>";
     if (key === "op") return '<select class="blkInput"' + common + ">" + optionList(BLOCK_OPS, value || "=") + "</select>";
@@ -3400,6 +3419,13 @@ const StudioEditor = (function () {
   }
 
   function onPropInput(e) {
+    if(e.target.dataset.lighting&&selService==="lighting"){
+      const input=e.target,key=input.dataset.lighting,v=SceneLighting.value(key,input.type==="checkbox"?input.checked:input.value);
+      if(v===undefined)return;
+      game.map.lighting={...(game.map.lighting||{}),[key]:v};
+      for(const field of $("stProps").querySelectorAll('[data-lighting="'+key+'"]'))if(field!==input)field.value=String(v);
+      markDirty();return;
+    }
     const input = e.target;
     if (input.dataset && (input.dataset.gp || input.dataset.gpvec || input.dataset.gpudim || input.dataset.gpanchor || input.dataset.jointFrame)) { onGuiProp(input); return; }
     if (selLight && input.dataset && input.dataset.lprop) {
@@ -3491,6 +3517,7 @@ const StudioEditor = (function () {
   /* =====================================================================
      scene
      ===================================================================== */
+  let studioHemi,studioSun;
   function init() {
     if (renderer) return;
     const canvas = $("stCanvas");
@@ -3498,7 +3525,7 @@ const StudioEditor = (function () {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(0x9ec7f5, 1);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     scene = new THREE.Scene();
     scene.background = skyTexture();
@@ -3507,8 +3534,9 @@ const StudioEditor = (function () {
     camera = new THREE.PerspectiveCamera(70, 1, 0.1, 4000);
     camera.rotation.order = "YXZ";
 
-    scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x77777f, 0.75));
+    studioHemi=new THREE.HemisphereLight(0xdfe9ff, 0x77777f, 0.75);scene.add(studioHemi);
     const sun = new THREE.DirectionalLight(0xfff3dd, 0.7);
+    studioSun=sun;
     sun.position.set(140, 260, 90);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -4208,7 +4236,7 @@ const StudioEditor = (function () {
       if (ins) {
         const kind = ins.dataset.insert;
         let target = null;
-        if (kind === "service:workspace") target = { kind: "workspace" };
+        if (kind.startsWith("service:")&&InstanceTree.roots.includes(kind.slice(8))) target = { kind: "service",key:kind.slice(8) };
         else if (kind.startsWith("instance:")) target = { kind: "instance", id: kind.slice(9) };
         else if (kind === "service:replicatedStorage") target = { kind: "replicatedStorage" };
         else if (kind === "service:starterGui") target = { kind: "starterGui" };
@@ -4553,6 +4581,11 @@ const StudioEditor = (function () {
       if (!sb) throw new Error("not signed in");
       for (const p of parts) writeRow(p);
       save(true);
+      if(InstanceTree.read(game.map).descendants("serverScriptService").length){
+        const probe={workspaceScripts:[{id:"service-check",class:"LocalScript",code:"probe"}],hierarchy:{"service-check":"serverScriptService"}};
+        const checked=await sb.rpc("runtime_public_map",{v:probe});
+        if(checked.error||checked.data?.workspaceScripts?.length!==0)throw new Error("ServerScriptService publishing isn't configured yet. Contact the platform owner.");
+      }
       const id = publishId(game.id);
       const owner = (StudioAuth.name && StudioAuth.name()) || (user.user_metadata && user.user_metadata.username) || "Unknown";
       const row = {

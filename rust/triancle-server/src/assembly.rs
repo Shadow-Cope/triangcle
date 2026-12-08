@@ -20,6 +20,32 @@ fn row_frame(row: &Value) -> Frame {
     }
     f
 }
+fn valid_lighting(key: &str, v: &Value) -> bool {
+    let range = match key {
+        "Brightness" => Some((0., 10.)),
+        "ClockTime" => Some((0., 24.)),
+        "GeographicLatitude" => Some((-90., 90.)),
+        "ShadowSoftness" => Some((0., 1.)),
+        "ExposureCompensation" => Some((-5., 5.)),
+        "FogStart" => Some((0., 100000.)),
+        "FogEnd" => Some((1., 100001.)),
+        _ => None,
+    };
+    if let Some((lo, hi)) = range {
+        return v
+            .as_f64()
+            .is_some_and(|n| n.is_finite() && n >= lo && n <= hi);
+    }
+    if key == "GlobalShadows" {
+        return v.is_boolean();
+    }
+    matches!(
+        key,
+        "Ambient" | "OutdoorAmbient" | "ColorShift_Top" | "SkyColor" | "FogColor"
+    ) && v.as_str().is_some_and(|s| {
+        s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+    })
+}
 fn same(a: Frame, b: Frame) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-8)
 }
@@ -65,9 +91,20 @@ impl Objects {
             ("workspace", "Workspace"),
             ("starterGui", "StarterGui"),
             ("replicatedStorage", "ReplicatedStorage"),
+            ("serverScriptService", "ServerScriptService"),
+            ("lighting", "Lighting"),
         ] {
             out.nodes
                 .insert(id.into(), json!({"ClassName":name,"Name":name,"Parent":""}));
+        }
+        let lighting: Value =
+            serde_json::from_str(include_str!("../../../js/core/lighting-defaults.json")).unwrap();
+        for (key, default) in lighting.as_object().unwrap() {
+            let v = map["lighting"]
+                .get(key)
+                .filter(|v| valid_lighting(key, v))
+                .unwrap_or(default);
+            out.nodes.get_mut("lighting").unwrap()[key] = v.clone();
         }
         fn walk(out: &mut Objects, list: &Value, parent: &str) {
             if let Some(list) = list.as_array() {
@@ -397,6 +434,25 @@ impl Objects {
         }
     }
     pub fn set(&mut self, map: &mut Value, id: &str, key: &str, v: Value) -> bool {
+        if id == "lighting" && valid_lighting(key, &v) {
+            self.nodes.get_mut(id).unwrap()[key] = v.clone();
+            if !map["lighting"].is_object() {
+                map["lighting"] = json!({});
+            }
+            map["lighting"][key] = v;
+            return true;
+        }
+        if [
+            "workspace",
+            "starterGui",
+            "replicatedStorage",
+            "serverScriptService",
+            "lighting",
+        ]
+        .contains(&id)
+        {
+            return false;
+        }
         let Some(n) = self.nodes.get(id) else {
             return false;
         };
@@ -561,7 +617,14 @@ impl Objects {
     }
     pub fn destroy(&mut self, map: &mut Value, id: &str) -> bool {
         if !self.nodes.contains_key(id)
-            || ["workspace", "replicatedStorage", "starterGui"].contains(&id)
+            || [
+                "workspace",
+                "replicatedStorage",
+                "starterGui",
+                "serverScriptService",
+                "lighting",
+            ]
+            .contains(&id)
         {
             return false;
         }
@@ -575,8 +638,17 @@ impl Objects {
         self.sync(map);
         true
     }
+    pub fn private_ids(&self) -> HashSet<String> {
+        self.children("serverScriptService", true)
+            .into_iter()
+            .chain(["serverScriptService".to_owned()])
+            .collect()
+    }
     pub fn snapshot(&self) -> Value {
         let mut nodes = self.nodes.clone();
+        for id in self.private_ids() {
+            nodes.remove(&id);
+        }
         for (id, n) in nodes.iter_mut() {
             if joint(&text(&n["ClassName"])) {
                 n["Active"] = json!(self.active.contains(id));
@@ -588,6 +660,30 @@ impl Objects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn services_keep_private_children_and_validate_lighting() {
+        let mut m = map();
+        m["hierarchy"] = json!({"w":"serverScriptService","b":"w"});
+        m["lighting"] = json!({"Brightness":3,"ClockTime":20});
+        let mut o = Objects::new(&mut m);
+        assert_eq!(
+            o.get("serverScriptService", "ClassName"),
+            "ServerScriptService"
+        );
+        assert_eq!(o.get("lighting", "ClockTime"), 20);
+        assert!(o.get("w", "ClassName").is_string());
+        let public = o.snapshot();
+        assert!(public["nodes"]["w"].is_null());
+        assert!(public["nodes"]["b"].is_null());
+        assert_eq!(public["nodes"]["a"]["ClassName"], "Part");
+        assert!(o.set(&mut m, "b", "Parent", json!("workspace")));
+        assert_eq!(o.snapshot()["nodes"]["b"]["ClassName"], "Part");
+        assert!(o.set(&mut m, "lighting", "ClockTime", json!(7.5)));
+        assert_eq!(m["lighting"]["ClockTime"], 7.5);
+        assert!(!o.set(&mut m, "lighting", "ClockTime", json!(99)));
+        assert!(!o.set(&mut m, "lighting", "Name", json!("Broken")));
+        assert!(!o.destroy(&mut m, "serverScriptService"));
+    }
     fn map() -> Value {
         json!({"parts":[[2,2,2,0,10,0,[1,0,0,0,1,0,0,0,1],123,0,1,1,"Plastic","Smooth","A",1,"","a"],[2,2,2,4,10,0,[1,0,0,0,1,0,0,0,1],123,0,1,1,"Plastic","Smooth","B",0,"","b"]],"workspaceScripts":[{"id":"w","name":"Connection","class":"WeldConstraint","props":{"Part0":"a","Part1":"b","Enabled":true}}]})
     }

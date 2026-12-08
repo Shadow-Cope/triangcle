@@ -127,6 +127,20 @@ function game.characterPartColor(name,color,user)local c=game.character(user);lo
 
 function game.world() return proxy('@world','workspace') end
 workspace=game.world()
+function game.GetService(_,name)
+ local services={Workspace='workspace',StarterGui='starterGui',ReplicatedStorage='replicatedStorage',ServerScriptService='serverScriptService',Lighting='lighting'}
+ local id=assert(services[name],'Unknown service: '..tostring(name))
+ if id=='serverScriptService' then assert(game.isServer(),'ServerScriptService is only available to server scripts') end
+ return proxy('@world',id)
+end
+game.Lighting=game:GetService('Lighting')
+function game.setLighting(key,value)
+ local old=game.Lighting[key]
+ assert(old~=nil,'Unknown Lighting property')
+ if type(old)=='number' then value=assert(tonumber(value),'Expected a number')
+ elseif type(old)=='boolean' then assert(type(value)=='boolean' or value=='true' or value=='false','Expected true or false');value=value==true or value=='true' end
+ game.Lighting[key]=value
+end
 Instance={new=function(class,parent)
  local owner=parent and parent._user or '@world'
  local id=__action('instanceCreate',owner,class,parent and parent._id or 'workspace')

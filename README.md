@@ -108,6 +108,43 @@ that service key. Render setup reference: https://render.com/docs/web-services
 
 ## Scene joints and selection
 
+Studio's hierarchy includes **ServerScriptService** and **Lighting**. Insert Script
+objects and folders into ServerScriptService; existing Workspace scripts continue
+to work. The server runs those Scripts and omits the service contents from player
+snapshots. LocalScripts placed there do not run on clients.
+
+Select Lighting to edit ClockTime, Brightness, Ambient, OutdoorAmbient, shadows,
+exposure, sky and fog. Controls preview immediately, save with the map, support
+undo/redo and merge by property in Team Create. The sun and sky respond to time of
+day. Colors use hex strings in the scripting API:
+
+```lua
+local Lighting = game:GetService("Lighting")
+Lighting.ClockTime = 18
+Lighting.Ambient = "#504860"
+Lighting.Brightness = 2
+```
+
+Server changes replicate. LocalScript changes affect that player's view. Blocks
+include **set Lighting [property] to [value]**; `game.setLighting(property,value)`
+provides the same operation in Code. This is a Three.js implementation of the
+common controls, rather than Roblox's full rendering pipeline.
+
+Run **`supabase_studio_services.sql`** once after `supabase_server_runtime.sql`
+before publishing projects with ServerScriptService. It removes the complete
+service subtree from public map downloads while preserving creator/server
+originals. The publish flow verifies that protection before uploading such a map.
+Re-running the migration preserves private originals. Redeploy both the frontend
+and Rust service for these additions. `npm run test:services:browser` checks the
+editor controls; the server runtime/browser and database suites check replication
+and privacy.
+
+If the SQL editor reports that `runtime_secure_publish` does not exist, run the
+complete **`supabase_server_runtime.sql`** first, then the complete
+**`supabase_studio_services.sql`**. The services migration checks this dependency
+before changing data and repairs a missing publishing trigger when the base
+runtime functions and private source table already exist.
+
 Studio's Insert Object menu includes **WeldConstraint**, **Weld** and **Motor6D**.
 They are ordinary saved Explorer instances and can be parented, renamed, copied,
 duplicated, reparented and deleted. Properties provides Part0/Part1 pickers,

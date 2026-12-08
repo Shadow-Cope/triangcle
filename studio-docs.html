@@ -445,6 +445,14 @@ Anchor    0.5, 0.5</pre>
         <li>Blocks inside a <b>body</b> (repeat, if, after) belong to that block and are indented.</li>
       </ul>
       <div class="dcNote"><b>Server and client.</b> Script objects (Code and Blocks) run once in Triancle’s Rust simulation server in configured Studio playtests, team tests and published games. LocalScript objects run on each client. Solo playtests run locally when no simulation service is configured. Published player maps omit server source. Use Scripts for permission checks and shared gameplay.</div>
+      <h3 id="studio-services">ServerScriptService and Lighting</h3>
+      <p><b>ServerScriptService</b> holds server Scripts and folders. Its contents run on the simulation server and stay out of player downloads. Existing Workspace Scripts keep working. LocalScripts in ServerScriptService do not run on clients.</p>
+      <p>Select <b>Lighting</b> in the hierarchy to edit time of day, brightness, ambient colors, shadows, exposure, sky and fog. Changes preview immediately and save with your game. ClockTime uses hours from 0 to 24. Colors in scripts use hex strings.</p>
+      <pre>local Lighting = game:GetService("Lighting")
+Lighting.ClockTime = 18
+Lighting.Ambient = "#504860"
+Lighting.GlobalShadows = true</pre>
+      <p>Server changes replicate; LocalScript changes affect that player's view. Blocks provide <b>set Lighting [property] to [value]</b>. Code also supports <code>game.setLighting(property,value)</code>. Server scripts can access their service with <code>game:GetService("ServerScriptService")</code>.</p>
       <h3 id="server-security">Server requests and private state</h3>
       <p>Server startup runs once, before players join. Use <code>game.onPlayerJoined</code> or <code>game.onCharacterAdded</code> for player-specific setup. Client requests carry the authenticated account ID supplied by the server. Validate permissions and payloads inside the handler.</p>
       <pre>-- Script
@@ -974,7 +982,7 @@ end)</code></pre></div>
   </main>
 </div>
 
-<script src="js/studio/docs-data.js?v=1.17.5-server1"></script>
+<script src="js/studio/docs-data.js?v=1.17.5-services1"></script>
 <script src="js/studio/docs.js?v=1.17.5-create1"></script>
 </body>
 </html>

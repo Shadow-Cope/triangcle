@@ -14,11 +14,12 @@ const WorldObjectRuntime=(()=>{
   const all=merged(),n=all[id];
   if(kind==='rigGet'){let value=null;if(n){if(key==='Children'||key==='Descendants')value=children(all,id,key==='Descendants');else if(key==='_offset'||key==='_offsetParts')value=null;else value=n[key]??null;}return JSON.stringify(value);}
   if(!n)return false;
-  if(kind==='rigDestroy'){if(['workspace','starterGui','replicatedStorage'].includes(id))return false;for(const child of children(all,id,true))local[child]=null;local[id]=null;return true;}
+  if(kind==='rigDestroy'){if(InstanceTree.roots.includes(id))return false;for(const child of children(all,id,true))local[child]=null;local[id]=null;return true;}
   if(kind!=='rigSet')return false;let v;try{v=JSON.parse(raw)}catch(_){return false}
   let valid=false;
-  if(key==='Name')valid=typeof v==='string'&&v.length>0&&v.length<=80;
-  else if(key==='Parent')valid=!!all[v]&&v!==id&&!children(all,id,true).includes(v);
+  if(id==='lighting'){const checked=SceneLighting.value(key,v);if(checked===undefined)return false;local[id]={...local[id],[key]:checked};return true;}
+  if(key==='Name')valid=!InstanceTree.roots.includes(id)&&typeof v==='string'&&v.length>0&&v.length<=80;
+  else if(key==='Parent')valid=!InstanceTree.roots.includes(id)&&!!all[v]&&v!==id&&!children(all,id,true).includes(v);
   else if(['Part0','Part1'].includes(key))valid=JointObjects.classes.includes(n.ClassName)&&(!v||all[v]?.ClassName==='Part'&&v!==n[key==='Part0'?'Part1':'Part0']);
   else if(key==='Enabled')valid=JointObjects.classes.includes(n.ClassName)&&typeof v==='boolean';
   else if(['C0','C1'].includes(key))valid=['Motor6D','Weld'].includes(n.ClassName)&&JointObjects.valid(v);
@@ -31,7 +32,8 @@ const WorldObjectRuntime=(()=>{
   if(!valid)return false;local[id]={...local[id],[key]:v??''};if(['Part0','Part1','Enabled'].includes(key))local[id]._offset=null;return true;
  }
  function render(){
-  if(!Object.keys(local).length)return;
+  if(nodes.lighting)applyRuntimeLighting(merged().lighting);
+  if(!Object.keys(local).some(id=>id!=="lighting"))return;
   const all=merged(),map={parts:[],workspaceScripts:[]};
   for(const[id,n]of Object.entries(all))if(n.ClassName==='Part')map.parts.push([...n.Size,...n.CFrame.slice(0,3),n.CFrame.slice(3),parseInt(String(n.Color).slice(1),16)||0xa3a2a5,n.Transparency,n.CanCollide?1:0,1,'Plastic','Smooth',n.Name,n.Anchored?1:0,'',id]);else if(JointObjects.classes.includes(n.ClassName))map.workspaceScripts.push({id,class:n.ClassName,name:n.Name,props:{...n}});
   assembly.solve(map);

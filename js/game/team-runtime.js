@@ -43,6 +43,7 @@ const TriancleTeamRuntime = (() => {
     try{
       CharacterRigs.update(packet.rigs);
       WorldObjectRuntime.update(packet.objects);
+      applyRuntimeLighting(packet.objects?.nodes?.lighting||packet.lighting);
       for(const name of packet.inputs||[])if(!CODE_CLICK_TARGETS.has(String(name).toLowerCase()))registerCodeClick(name);
       const current=new Set();
       for(const row of packet.parts||[]){

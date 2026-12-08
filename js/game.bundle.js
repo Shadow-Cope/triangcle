@@ -197,14 +197,15 @@ function ensureComposer() {
   if (rt) cPR = pr;
   return composer;
 }
+let runtimeGlobalShadows=true;
 function setGraphics(n) {
   gfxLevel = n; const g = GFX[n];
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, g.pr));
-  sun.castShadow = g.res > 0;
+  sun.castShadow = g.res > 0 && runtimeGlobalShadows;
   if (g.res) {
     sun.shadow.mapSize.set(g.res, g.res);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-    renderer.shadowMap.type = n === 2 ? THREE.BasicShadowMap : n === 3 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = n === 2 ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     sc.left = sc.bottom = -g.range; sc.right = sc.top = g.range; sc.far = 160 + g.range * 2;
     sc.updateProjectionMatrix();
     scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
@@ -222,15 +223,15 @@ const sky = new THREE.Mesh(
   new THREE.SphereGeometry(1000, 32, 16),
   new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, depthTest: false,
-    uniforms: { sunDir: { value: SUN_DIR } },
+    uniforms: { sunDir: { value: SUN_DIR },horizon:{value:new THREE.Color(.78,.88,.98)},zenith:{value:new THREE.Color(.27,.5,.9)} },
     vertexShader: "varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
     fragmentShader: [
-      "varying vec3 vDir; uniform vec3 sunDir;",
+      "varying vec3 vDir; uniform vec3 sunDir; uniform vec3 horizon; uniform vec3 zenith;",
       "void main(){",
       "  vec3 d = normalize(vDir);",
       "  float h = max(d.y, 0.0);",
-      "  vec3 hor = vec3(0.78, 0.88, 0.98);",
-      "  vec3 zen = vec3(0.27, 0.50, 0.90);",
+      "  vec3 hor = horizon;",
+      "  vec3 zen = zenith;",
       "  vec3 c = mix(hor, zen, pow(h, 0.55));",
       "  float s = pow(max(dot(d, sunDir), 0.0), 700.0);",
       "  c += vec3(1.0, 0.95, 0.8) * s * 1.5;",
@@ -242,6 +243,14 @@ const sky = new THREE.Mesh(
 sky.renderOrder = -1;
 sky.frustumCulled = false;
 scene.add(sky);
+let runtimeLightingSignature="";
+function applyRuntimeLighting(settings){
+  const signature=JSON.stringify(settings||{});if(signature===runtimeLightingSignature)return;
+  runtimeLightingSignature=signature;sky.visible=true;
+  SceneLighting.apply(scene,renderer,hemi,sun,settings,sky,SUN_DIR);
+  runtimeGlobalShadows=SceneLighting.normalize(settings).GlobalShadows;
+  sun.castShadow=runtimeGlobalShadows&&GFX[gfxLevel].res>0;
+}
 
 ;
 
@@ -2140,6 +2149,7 @@ function codeAction(kind) {
   if (["rigGet","rigSet","rigCreate","rigDestroy","rigPart"].includes(kind)) return a==="@world"?(kind==="rigCreate"?WorldObjectRuntime.createJoint(b,c,d,e):WorldObjectRuntime.action(kind,b,c,d)):CharacterRigs.action(kind,a,b,c,d,e);
   switch (kind) {
     case "pointerRay": return GamePointer.ray();
+    case "lighting": {const v=typeof SceneLighting.defaults[a]==="boolean"?b===true||b==="true":b;return WorldObjectRuntime.action('rigSet','lighting',String(a),JSON.stringify(v));}
     case "findInstance": return a==="@world"?WorldObjectRuntime.find(String(b),String(c),!!d,!!e):CharacterRigs.find(String(a),String(b),String(c),!!d,!!e);
     case "instanceCreate": return a==="@world"?WorldObjectRuntime.create(String(b),String(c)):CharacterRigs.create(String(a),String(b),String(c));
     case "worldCreate": return WorldObjectRuntime.create(String(a),String(b));
@@ -2499,6 +2509,7 @@ async function runScriptStack(blocks, map, ctl) {
   for (const block of blocks || []) {
     if (ctl && ctl.stop) return;
     if (!block || !block.type) continue;
+    if(block.type==="setLighting"){codeAction("lighting",block.args.lightingProp,block.args.value);continue;}
     if(block.type==="ifServer"){const server=!!window.__SERVER_RUNTIME__||ctl?.scriptClass==="Script";await runScriptStack(server?block.body:block.elseBody,map,ctl);}
     else if(block.type==="fireServer"){codeAction("fireServer",String(block.args.event),JSON.stringify(block.args.value));}
     else if(block.type==="fireClient"){codeAction("fireClient",block.args.userId,String(block.args.event),JSON.stringify(block.args.value));}
@@ -3044,6 +3055,7 @@ function runScripts(map) {
   const allScripts = InstanceTree.nodes(map).filter(node => (node.class === "Script" || node.class === "LocalScript") && !node.plugin);
   const ordered = allScripts.filter(s => s.class === "Script").concat(allScripts.filter(s => s.class === "LocalScript"));
   for (const script of ordered) {
+    if(InstanceTree.read(map).service(script.id)==="serverScriptService"&&script.class!=="Script")continue;
     if (script.class === "Script" && window.__SERVER_RUNTIME__) continue;
     if (script.mode === "code") { startCodeScript(script, map); continue; }
     const blocks = script.blocks || [];
@@ -3138,6 +3150,7 @@ function buildWorld(g) {
   else if (g.id === "sharknado") buildMapWorld({ spawn: [0, 3, 0], parts: SHARK_MAP.parts.concat([SHARK_MAP.base]) });
   else buildMapWorld(g.map);
   setupRuntimeLights((g.map && g.map.lights) || []);
+  runtimeLightingSignature="";applyRuntimeLighting(g.map?.lighting);
   buildRuntimeGui(g);
   const guiMap = (g && g.map) || {};
   setupPrompts(guiMap);

@@ -60,6 +60,7 @@ run=function(blocks)
  for _,b in ipairs(blocks or {}) do
   local t,a=b.type,b.args or {}
   if t=="ifServer" then run(b.body)
+  elseif t=="setLighting" then game.setLighting(a.lightingProp,a.value)
   elseif t=="setPrivateVar" then game.setPrivateVar(a.privateVar,a.value)
   elseif t=="getPrivateVar" then game.setVar(a.var,game.getPrivateVar(a.privateVar))
   elseif t=="setRemoteField" then game.setVar(a.var,game.remoteField(a.field))
